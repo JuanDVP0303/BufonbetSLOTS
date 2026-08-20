@@ -6,7 +6,7 @@ NUNCA subas .env al repositorio. Ver .env.example.
 """
 from datetime import timedelta
 from pathlib import Path
-
+import os
 import environ
 from corsheaders.defaults import default_headers as default_cors_headers
 from django.core.exceptions import ImproperlyConfigured
@@ -178,3 +178,12 @@ def _validate_embed_base_url(value):
 _validate_embed_base_url(EMBED_BASE_URL)
 # Saldo inicial DEMO (unidades mayores) que se da al jugador del iframe en fun-money.
 DEMO_START_BALANCE_UNITS = env.int("DEMO_START_BALANCE_UNITS", default=10_000)
+
+
+CSRF_TRUSTED_ORIGINS = os.getenv(
+    'CSRF_TRUSTED_ORIGINS', 
+    'http://187.124.149.248:8080'
+).split(',')
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+# Usando Pathlib (estándar en Django moderno):
+STATIC_ROOT = BASE_DIR / 'staticfiles'

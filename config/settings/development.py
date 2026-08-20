@@ -1,5 +1,6 @@
 """Configuración de desarrollo."""
 from .base import *  # noqa: F401,F403
+import os
 
 DEBUG = True
 ALLOWED_HOSTS = ["*"]
@@ -8,3 +9,5 @@ ALLOWED_HOSTS = ["*"]
 # La auth va por cabecera (no cookies), así que esto es seguro para pruebas locales.
 # En producción NO se usa: allí manda CORS_ALLOWED_ORIGINS (dominios reales).
 CORS_ALLOW_ALL_ORIGINS = True
+
+# Necesario para que Django reconozca el protocolo correcto detrás de Nginx
