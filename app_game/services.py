@@ -3,6 +3,7 @@ Orquestación del spin: monta el motor desde la BD y ejecuta el tiro de forma
 ATÓMICA (débito -> cálculo -> Spin -> crédito -> auditoría inmutable).
 """
 import json
+import logging
 import random
 import uuid
 from decimal import ROUND_HALF_UP, Decimal
@@ -48,6 +49,8 @@ from .models import (
     SymbolPayout,
     WinMode,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def build_engine(game, math_version, rng=None):
@@ -104,11 +107,43 @@ def build_engine(game, math_version, rng=None):
 # Estado de la ronda de TIRADAS GRATIS (persistido en GameSession.feature_state).
 # --------------------------------------------------------------------------- #
 def free_spins_precontext(game_session):
-    """Antes de tirar: ¿esta tirada es gratis? Devuelve (es_libre, multiplicador)."""
+    """
+    Antes de tirar: ¿esta tirada es gratis? Devuelve (es_libre, multiplicador, apuesta).
+
+    `apuesta` es la de la tirada que ACTIVÓ la ronda (guardada en feature_state): las
+    tiradas gratis se juegan SIEMPRE con ella, nunca con la que envíe el cliente.
+    Fuera de una ronda devuelve (False, 1, None).
+    """
     fsr = (game_session.feature_state or {}).get("free_spins")
-    if fsr and fsr.get("remaining", 0) > 0:
-        return True, int(fsr.get("multiplier", 1))
-    return False, 1
+    if not fsr or fsr.get("remaining", 0) <= 0:
+        return False, 1, None
+    return True, int(fsr.get("multiplier", 1)), _free_spins_bet(game_session, fsr)
+
+
+def _free_spins_bet(game_session, fsr):
+    """Apuesta bloqueada de la ronda de tiradas gratis en curso (o None si no se conoce)."""
+    currency = fsr.get("currency")
+    if currency and currency != game_session.currency:
+        raise ValidationError(
+            f"La ronda de tiradas gratis es en {currency} y la sesión en {game_session.currency}."
+        )
+    bet = fsr.get("bet_amount")
+    if bet:
+        return int(bet)
+    # Ronda iniciada ANTES de guardar la apuesta de activación: no se conoce y la del
+    # cliente no es de fiar. Se usa la mínima del perfil de la moneda (nunca paga de más).
+    profile = game_session.game.bet_profiles.filter(
+        currency=game_session.currency, is_active=True
+    ).first()
+    if profile is not None:
+        return profile.min_bet
+    # Juego sin perfil de apuesta (demo): no hay referencia. Caso residual de rondas
+    # antiguas; se registra para poder auditarlo.
+    logger.warning(
+        "Ronda de tiradas gratis sin apuesta guardada ni perfil de apuesta (sesión %s): "
+        "se usa la apuesta solicitada.", game_session.pk,
+    )
+    return None
 
 
 def free_spins_postupdate(game_session, engine, outcome, was_free):
@@ -129,7 +164,14 @@ def free_spins_postupdate(game_session, engine, outcome, was_free):
         else:
             state["free_spins"] = fsr
     elif outcome.free_spins_triggered and fs:
-        state["free_spins"] = {"remaining": fs.spins_awarded, "multiplier": fs.multiplier}
+        state["free_spins"] = {
+            "remaining": fs.spins_awarded,
+            "multiplier": fs.multiplier,
+            # Apuesta y moneda de la tirada que ACTIVA la ronda: todas sus tiradas gratis
+            # (incluidos los retriggers) se juegan con ellas. Ver free_spins_precontext.
+            "bet_amount": outcome.bet_amount,
+            "currency": game_session.currency,
+        }
     game_session.feature_state = state
     game_session.save(update_fields=["feature_state"])
     return (state.get("free_spins") or {}).get("remaining", 0)
@@ -260,25 +302,31 @@ def execute_spin(*, game_session, bet_amount, idempotency_key, rng=None):
     operator = player_session.operator
     currency = game_session.currency
 
-    _validate_bet(game, currency, bet_amount)
-
-    rtp_config = get_active_rtp_config(game=game, operator=operator)
-    engine = build_engine(game, rtp_config.math_version, rng=rng)
-
-    wallet = get_wallet_client(operator)
-
-    # ¿Tirada dentro de una ronda de tiradas gratis por SCATTER? No se cobra y multiplica.
-    in_scatter_round, win_mult = free_spins_precontext(game_session)
+    # ¿Tirada dentro de una ronda de tiradas gratis por SCATTER? No se cobra, multiplica
+    # y se juega con la apuesta de la tirada que activó la ronda.
+    in_scatter_round, win_mult, locked_bet = free_spins_precontext(game_session)
 
     # Si no hay ronda de scatter activa, ¿tiene el jugador tiradas gratis OTORGADAS en
     # este slot? Se consume una: no se cobra, se juega a la apuesta fija de la concesión.
     grant = None
-    if not in_scatter_round:
+    if in_scatter_round:
+        if locked_bet is not None:
+            bet_amount = locked_bet
+    else:
         grant = _active_free_round_grant(game_session)
         if grant is not None:
             bet_amount = grant.bet_amount
             win_mult = grant.win_multiplier
     is_free = in_scatter_round or grant is not None
+
+    # La apuesta del CLIENTE solo se valida cuando se cobra; en tiradas gratis se ignora.
+    if not is_free:
+        _validate_bet(game, currency, bet_amount)
+
+    rtp_config = get_active_rtp_config(game=game, operator=operator)
+    engine = build_engine(game, rtp_config.math_version, rng=rng)
+
+    wallet = get_wallet_client(operator)
 
     # `wallet_balance`: saldo REAL que devuelve el operador (seamless). None en demo.
     wallet_balance = None
@@ -476,25 +524,31 @@ def execute_internal_spin(*, game_session, bet_amount, rng=None):
     user = game_session.player_user
     currency = game_session.currency
 
-    _validate_bet(game, currency, bet_amount)
+    # ¿Ronda de tiradas gratis por SCATTER? No se cobra, se multiplica y se juega con la
+    # apuesta de la tirada que la activó.
+    in_scatter_round, win_mult, locked_bet = free_spins_precontext(game_session)
+
+    # Tiradas gratis OTORGADAS a este jugador interno en este slot.
+    grant = None
+    if in_scatter_round:
+        if locked_bet is not None:
+            bet_amount = locked_bet
+    else:
+        grant = _active_free_round_grant(game_session)
+        if grant is not None:
+            bet_amount = grant.bet_amount
+            win_mult = grant.win_multiplier
+    is_free = in_scatter_round or grant is not None
+
+    # La apuesta del CLIENTE solo se valida cuando se cobra; en tiradas gratis se ignora.
+    if not is_free:
+        _validate_bet(game, currency, bet_amount)
 
     rtp_config = get_active_rtp_config(game=game, operator=None)
     engine = build_engine(game, rtp_config.math_version, rng=rng)
 
     wallet_id = user.wallet.pk
     ref = str(uuid.uuid4())
-
-    # ¿Ronda de tiradas gratis por SCATTER? No se cobra y se multiplica.
-    in_scatter_round, win_mult = free_spins_precontext(game_session)
-
-    # Tiradas gratis OTORGADAS a este jugador interno en este slot.
-    grant = None
-    if not in_scatter_round:
-        grant = _active_free_round_grant(game_session)
-        if grant is not None:
-            bet_amount = grant.bet_amount
-            win_mult = grant.win_multiplier
-    is_free = in_scatter_round or grant is not None
 
     # 1) DÉBITO de la apuesta (0 en tiradas gratis).
     if not is_free:

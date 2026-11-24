@@ -484,7 +484,7 @@ class EmbedSpinView(APIView):
                 balance = meta.get("wallet_balance")
             else:
                 # Demo (fun-money): saldo interno; no se cobra en tiradas gratis.
-                is_free, _ = free_spins_precontext(session)
+                is_free, _, _ = free_spins_precontext(session)
                 charge = 0 if is_free else bet
                 with transaction.atomic():
                     ps = PlayerSession.objects.select_for_update().get(pk=session.player_session_id)
