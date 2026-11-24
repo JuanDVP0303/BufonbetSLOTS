@@ -262,6 +262,14 @@ def _validate_bet(game, currency, bet_amount):
             f"Apuesta {bet_amount} fuera de rango "
             f"[{profile.min_bet}, {profile.max_bet}] para {currency}."
         )
+    # Con niveles configurados, la apuesta debe ser uno de ellos. La default_bet también
+    # vale aunque falte en la lista: el cliente arranca con ella y el builder no obliga
+    # a incluirla.
+    levels = {int(v) for v in (profile.bet_levels or [])}
+    if levels and bet_amount not in levels | {profile.default_bet}:
+        raise ValidationError(
+            f"Apuesta {bet_amount} no es un nivel permitido para {currency}: {sorted(levels)}."
+        )
 
 
 def _settle_wallet(*, wallet, operator, player_session, tx_type, amount, idempotency_key, spin=None):
