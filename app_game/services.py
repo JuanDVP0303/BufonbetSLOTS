@@ -239,6 +239,19 @@ def grant_free_rounds(
     )
 
 
+def _lock_game_session(game_session):
+    """
+    Re-lee la GameSession con SELECT ... FOR UPDATE (debe llamarse dentro de la
+    transacción del giro). Serializa los giros concurrentes de una misma sesión y
+    garantiza que el estado de free spins se lea FRESCO: el objeto que trae el llamador
+    pudo cargarse antes de que otra petición lo modificara.
+    """
+    locked = GameSession.objects.select_for_update().get(pk=game_session.pk)
+    if not locked.is_open:
+        raise ValidationError("La sesión de juego está cerrada.")
+    return locked
+
+
 def _validate_bet(game, currency, bet_amount):
     profile = game.bet_profiles.filter(currency=currency, is_active=True).first()
     if profile is None:
@@ -297,6 +310,7 @@ def execute_spin(*, game_session, bet_amount, idempotency_key, rng=None):
     Ejecuta un tiro completo dentro de una transacción de BD.
     Devuelve (Spin, SpinOutcome). `rng` es inyectable para tests deterministas.
     """
+    game_session = _lock_game_session(game_session)
     game = game_session.game
     player_session = game_session.player_session
     operator = player_session.operator
@@ -520,6 +534,7 @@ def execute_internal_spin(*, game_session, bet_amount, rng=None):
     resultado, acredita el premio y registra Spin + auditoría. Todo atómico: si
     algo falla, se revierte TODO (incluido el movimiento de saldo).
     """
+    game_session = _lock_game_session(game_session)
     game = game_session.game
     user = game_session.player_user
     currency = game_session.currency

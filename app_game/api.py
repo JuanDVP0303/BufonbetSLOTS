@@ -484,18 +484,24 @@ class EmbedSpinView(APIView):
                 balance = meta.get("wallet_balance")
             else:
                 # Demo (fun-money): saldo interno; no se cobra en tiradas gratis.
-                is_free, _, _ = free_spins_precontext(session)
-                charge = 0 if is_free else bet
                 with transaction.atomic():
+                    # Orden de bloqueo fijo (GameSession -> PlayerSession), el mismo que
+                    # execute_spin: el estado de free spins se lee FRESCO y los giros
+                    # concurrentes de la sesión se serializan.
+                    locked = GameSession.objects.select_for_update().get(pk=session.pk)
+                    is_free, _, _ = free_spins_precontext(locked)
                     ps = PlayerSession.objects.select_for_update().get(pk=session.player_session_id)
-                    if ps.demo_balance < charge:
+                    if not is_free and ps.demo_balance < bet:
                         return Response(
                             {"detail": "Saldo insuficiente.", "code": "insufficient_funds"},
                             status=status.HTTP_402_PAYMENT_REQUIRED,
                         )
                     spin, outcome, meta = execute_spin(
-                        game_session=session, bet_amount=bet, idempotency_key=idem
+                        game_session=locked, bet_amount=bet, idempotency_key=idem
                     )
+                    # Lo cobrado sale de lo que REALMENTE se jugó (tirada gratis de scatter u
+                    # otorgada => 0; si no, la apuesta jugada), no de la petición.
+                    charge = 0 if meta["in_free_spins"] else meta["bet_amount"]
                     ps.demo_balance = ps.demo_balance - charge + outcome.total_win
                     ps.save(update_fields=["demo_balance"])
                 balance = ps.demo_balance
