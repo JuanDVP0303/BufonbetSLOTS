@@ -4,6 +4,7 @@ Configuración base de Django.
 Los secretos y parámetros por entorno se leen de variables de entorno (.env).
 NUNCA subas .env al repositorio. Ver .env.example.
 """
+import os
 from datetime import timedelta
 from pathlib import Path
 
@@ -16,7 +17,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 env = environ.Env(
     DJANGO_DEBUG=(bool, False),
 )
-environ.Env.read_env(BASE_DIR / ".env")
+# Los tests (config.settings.test) definen DJANGO_SKIP_DOTENV para NO leer .env:
+# así nunca heredan la base de datos ni los secretos del entorno local.
+if not os.environ.get("DJANGO_SKIP_DOTENV"):
+    environ.Env.read_env(BASE_DIR / ".env")
 
 SECRET_KEY = env("DJANGO_SECRET_KEY", default="unsafe-dev-key-CHANGE-ME")
 DEBUG = env("DJANGO_DEBUG")
