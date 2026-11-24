@@ -210,6 +210,8 @@ def _spin_payload(outcome, currency, meta):
         "jackpot_win": outcome.jackpot_win,
         "total_win": outcome.total_win,
         "jackpot_triggered": outcome.jackpot_triggered,
+        # True si el premio se recortó al tope del juego (max_win_multiplier x apuesta).
+        "max_win_capped": outcome.max_win_capped,
         "winning_lines": outcome.winning_lines_json(),
         "currency": currency,
         # Tiradas gratis

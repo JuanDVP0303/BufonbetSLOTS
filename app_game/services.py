@@ -99,6 +99,7 @@ def build_engine(game, math_version, rng=None):
         wild_symbols=wilds,
         jackpot=jackpot,
         free_spins=free_spins,
+        max_win_multiplier=game.max_win_multiplier,
         rng=rng,
     )
 

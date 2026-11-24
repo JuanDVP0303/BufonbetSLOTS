@@ -290,6 +290,10 @@ Tanto `/embed/spin/` como `/spin/` devuelven:
 - `base_win`, `jackpot_win`, `total_win`, `balance`: en **unidades menores** (§6).
 - `winning_lines`: detalle de combinaciones ganadoras (líneas o *ways*), y eventos de
   jackpot / tiradas gratis.
+- `max_win_capped`: `true` si el premio del tiro se recortó al **tope del juego**
+  (`max_win_multiplier` × apuesta; el jackpot no se recorta). En ese caso
+  `winning_lines` incluye `{"type": "MAX_WIN_CAP", "cap": …, "uncapped": …}` y las
+  líneas conservan su importe original (su suma puede superar `base_win`).
 
 ### Tiradas gratis (free spins)
 

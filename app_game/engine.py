@@ -84,11 +84,23 @@ class SpinOutcome:
     free_spins_triggered: bool = False
     free_spins_awarded: int = 0
     win_multiplier: int = 1     # multiplicador aplicado a los premios de este tiro
+    # Tope de premio (max win): si el premio del juego se recortó, `max_win_cap` es el
+    # tope aplicado y `uncapped_base_win` lo que habría pagado sin él (0 = sin recorte).
+    max_win_cap: int = 0
+    uncapped_base_win: int = 0
+
+    @property
+    def max_win_capped(self) -> bool:
+        return self.max_win_cap > 0
 
     def winning_lines_json(self) -> list[dict]:
         """Representación JSON-serializable para Spin.winning_lines / auditoría."""
         data = [lw.as_dict() for lw in self.line_wins]
         data += [w.as_dict() for w in self.way_wins]
+        if self.max_win_capped:
+            # Las líneas conservan su importe original; este marcador explica por qué
+            # su suma supera `base_win`.
+            data.append({"type": "MAX_WIN_CAP", "cap": self.max_win_cap, "uncapped": self.uncapped_base_win})
         if self.jackpot_triggered:
             data.append({"type": "DROP_JACKPOT", "amount": self.jackpot_win})
         if self.free_spins_triggered:
@@ -132,6 +144,7 @@ class SlotEngine:
         jackpot: Optional[JackpotSpec] = None,
         free_spins: Optional[FreeSpinsSpec] = None,
         ways_divisor: Optional[int] = None,
+        max_win_multiplier: Optional[int] = None,
         rng: Optional[random.Random] = None,
     ):
         if win_mode not in (LINES, WAYS):
@@ -161,6 +174,8 @@ class SlotEngine:
         self.free_spins = free_spins
         # Normalizador de apuesta para WAYS (no afecta al RTP; lo calibra la paytable).
         self.ways_divisor = ways_divisor if ways_divisor is not None else rows ** cols
+        # Tope de premio por tiro, en múltiplos de la apuesta total. None/0 = sin tope.
+        self.max_win_multiplier = max_win_multiplier or None
         # CSPRNG por defecto; inyectable para tests deterministas.
         self.rng = rng if rng is not None else secrets.SystemRandom()
 
@@ -395,6 +410,17 @@ class SlotEngine:
         if win_multiplier > 1:
             base_win *= win_multiplier
 
+        # Tope de premio (max win): el premio del juego (líneas/ways, ya con el
+        # multiplicador de la ronda) no supera `max_win_multiplier x apuesta`. El jackpot
+        # se paga aparte y no se recorta.
+        uncapped_base_win = base_win
+        max_win_cap = 0
+        if self.max_win_multiplier is not None:
+            cap = bet_amount * self.max_win_multiplier
+            if base_win > cap:
+                base_win = cap
+                max_win_cap = cap
+
         # Free spins: se disparan por scatters (independiente de que haya premio).
         scatter_count = self._count_scatters(matrix)
         fs_triggered = bool(
@@ -426,6 +452,8 @@ class SlotEngine:
             free_spins_triggered=fs_triggered,
             free_spins_awarded=fs_awarded,
             win_multiplier=win_multiplier,
+            max_win_cap=max_win_cap,
+            uncapped_base_win=uncapped_base_win if max_win_cap else 0,
         )
 
 
