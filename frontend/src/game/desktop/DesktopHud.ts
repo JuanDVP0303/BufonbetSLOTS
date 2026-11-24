@@ -254,6 +254,8 @@ export class DesktopHud {
   private plus: HudButton;
   readonly spinGlow: Phaser.GameObjects.Image;
   private busy = false;
+  // Apuesta bloqueada (ronda de tiradas gratis): −/+ deshabilitados aunque no gire.
+  private betLocked = false;
   private busySince = 0;
   readonly credit: ValueBox;
   readonly bet: ValueBox;
@@ -389,11 +391,18 @@ export class DesktopHud {
     this.busy = busy;
     this.busySince = 0;
     this.spin.setEnabled(!busy);
-    this.minus.setEnabled(!busy);
-    this.plus.setEnabled(!busy);
+    this.minus.setEnabled(!busy && !this.betLocked);
+    this.plus.setEnabled(!busy && !this.betLocked);
     this.spin.visual.setAlpha(busy ? D.spin.busyAlpha : 1);
     this.spinGlow.setVisible(!busy);
     if (!busy) this.spin.visual.setAngle(0);
+  }
+
+  /** Ronda de tiradas gratis: la apuesta queda fija (−/+ deshabilitados) hasta que acabe. */
+  setBetLocked(locked: boolean) {
+    this.betLocked = locked;
+    this.minus.setEnabled(!this.busy && !locked);
+    this.plus.setEnabled(!this.busy && !locked);
   }
 
   setTurbo(on: boolean) {

@@ -149,6 +149,8 @@ export class SlotScene extends Phaser.Scene {
   // actualizado junto con `betValue` en changeBet(). `undefined` en
   // cualquier otro modo (nunca se asigna ahí), así que el `?.` es inerte.
   private betValueEcho?: Phaser.GameObjects.Text;
+  // SOLO MÓVIL: visuales de los botones −/+ (se atenúan con la apuesta bloqueada).
+  private mobileBetControls: Array<Phaser.GameObjects.Image | Phaser.GameObjects.Graphics | Phaser.GameObjects.Text> = [];
   private winValue!: TextLike;
   private winGroup!: Phaser.GameObjects.Container; // GANANCIA (se oculta al mostrar el banner)
   private legalText?: Phaser.GameObjects.Text; // SOLO MÓVIL: línea diminuta con el ID de la última ronda
@@ -257,6 +259,7 @@ export class SlotScene extends Phaser.Scene {
     this.creditPill = undefined;
     this.betPill = undefined;
     this.betValueEcho = undefined;
+    this.mobileBetControls = [];
     this.legalText = undefined;
     this.spinChip = undefined;
     this.spinningIndicatorTween = undefined;
@@ -355,6 +358,8 @@ export class SlotScene extends Phaser.Scene {
     }
     this.setupMusic();
     this.resetIdleTimer();
+    // Tras un restart (resize/rotación) en mitad de una ronda gratis, la apuesta sigue bloqueada.
+    this.applyBetLock();
 
     this.input.keyboard?.on("keydown-SPACE", () => {
       this.hud?.pressSpin();
@@ -1536,23 +1541,29 @@ export class SlotScene extends Phaser.Scene {
     // escritorio; si no, el disco+glifo genéricos de siempre.
     const hasBetMinusImg = this.textures.exists(TEX.betMinus);
     const hasBetPlusImg = this.textures.exists(TEX.betPlus);
+    // Visuales de −/+ (para atenuarlos mientras la apuesta está bloqueada, ver applyBetLock).
+    this.mobileBetControls = [];
     if (hasBetMinusImg) {
       const img = this.add.image(minusX, betY, TEX.betMinus).setDepth(9);
       this.fitImage(img, btnR * 2.1, btnR * 2.1);
       this.add.zone(minusX, betY, btnR * 2.1, btnR * 2.1).setInteractive({ useHandCursor: true }).setDepth(10)
         .on("pointerdown", () => { this.mobilePressFeedback(minusX, betY, btnR, [img]); this.changeBet(-1); });
+      this.mobileBetControls.push(img);
     } else {
-      this.mobileRoundChip(minusX, betY, btnR, 0x0b0f1a, 0.45, 0xffffff, 0.7);
-      this.mobileGlyphButton(minusX, betY, btnR, "−", () => this.changeBet(-1));
+      const chip = this.mobileRoundChip(minusX, betY, btnR, 0x0b0f1a, 0.45, 0xffffff, 0.7);
+      const { txt } = this.mobileGlyphButton(minusX, betY, btnR, "−", () => this.changeBet(-1));
+      this.mobileBetControls.push(chip, txt);
     }
     if (hasBetPlusImg) {
       const img = this.add.image(plusX, betY, TEX.betPlus).setDepth(9);
       this.fitImage(img, btnR * 2.1, btnR * 2.1);
       this.add.zone(plusX, betY, btnR * 2.1, btnR * 2.1).setInteractive({ useHandCursor: true }).setDepth(10)
         .on("pointerdown", () => { this.mobilePressFeedback(plusX, betY, btnR, [img]); this.changeBet(1); });
+      this.mobileBetControls.push(img);
     } else {
-      this.mobileRoundChip(plusX, betY, btnR, 0x0b0f1a, 0.45, 0xffffff, 0.7);
-      this.mobileGlyphButton(plusX, betY, btnR, "+", () => this.changeBet(1));
+      const chip = this.mobileRoundChip(plusX, betY, btnR, 0x0b0f1a, 0.45, 0xffffff, 0.7);
+      const { txt } = this.mobileGlyphButton(plusX, betY, btnR, "+", () => this.changeBet(1));
+      this.mobileBetControls.push(chip, txt);
     }
     // Mismo alto que los botones −/+ (antes 90%, se veía más bajo que ellos).
     const betPillH = betRowH;
@@ -2197,8 +2208,16 @@ export class SlotScene extends Phaser.Scene {
     sfx.reelStop();
   }
 
+  // Durante una ronda de tiradas gratis la apuesta es la de la tirada que la activó
+  // (el servidor la fija e ignora la que se envíe): −/+ quedan bloqueados y atenuados.
+  private applyBetLock() {
+    const locked = this.freeSpinsRemaining > 0;
+    this.hud?.setBetLocked(locked);
+    this.mobileBetControls.forEach((o) => o.setAlpha(locked ? 0.4 : 1));
+  }
+
   private changeBet(dir: number) {
-    if (this.busy) return;
+    if (this.busy || this.freeSpinsRemaining > 0) return;
     const levels = this.betLevels.length ? this.betLevels : [this.bet];
     let idx = levels.findIndex((v) => v >= this.bet);
     if (idx < 0) idx = levels.length - 1;
@@ -2513,6 +2532,7 @@ export class SlotScene extends Phaser.Scene {
     const remaining = resp.free_spins_remaining ?? 0;
     const justTriggered = !!resp.free_spins_triggered && !resp.in_free_spins;
     this.freeSpinsRemaining = remaining;
+    this.applyBetLock();
     this.freeMultiplier = resp.win_multiplier && resp.win_multiplier > 1 ? resp.win_multiplier : 1;
 
     if (justTriggered) {
