@@ -1,7 +1,17 @@
 """Configuración de producción. Endurecer antes de exponer con dinero real."""
+from django.core.exceptions import ImproperlyConfigured
+
 from .base import *  # noqa: F401,F403
 
 DEBUG = False
+
+# La SECRET_KEY firma los tokens del iframe y los JWT: sin una propia, cualquiera podría
+# falsificarlos. Se rechaza vacía o con el antiguo valor de ejemplo del repositorio.
+if SECRET_KEY in ("", "unsafe-dev-key-CHANGE-ME"):  # noqa: F405
+    raise ImproperlyConfigured(
+        "DJANGO_SECRET_KEY es obligatoria en producción: define una clave larga y aleatoria "
+        "propia de este entorno (p. ej. python -c 'import secrets; print(secrets.token_urlsafe(64))')."
+    )
 
 # Seguridad de transporte
 SECURE_SSL_REDIRECT = True

@@ -22,7 +22,9 @@ env = environ.Env(
 if not os.environ.get("DJANGO_SKIP_DOTENV"):
     environ.Env.read_env(BASE_DIR / ".env")
 
-SECRET_KEY = env("DJANGO_SECRET_KEY", default="unsafe-dev-key-CHANGE-ME")
+# Sin valor de respaldo: firma los tokens del iframe y los JWT. production.py exige que
+# exista; development.py usa una clave local solo si falta.
+SECRET_KEY = env.str("DJANGO_SECRET_KEY", default="")
 DEBUG = env("DJANGO_DEBUG")
 ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS", default=["localhost", "127.0.0.1"])
 

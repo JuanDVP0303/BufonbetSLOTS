@@ -1,0 +1,47 @@
+"""
+S10: producción NO debe arrancar sin una SECRET_KEY propia (con ella se firman los
+tokens del iframe). Cada caso importa los settings en un proceso aparte, con un entorno
+controlado y SIN leer .env (DJANGO_SKIP_DOTENV), para no depender del entorno local.
+"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+OLD_PLACEHOLDER = "unsafe-dev-key-CHANGE-ME"
+REAL_KEY = "k" * 64
+
+
+def _import_settings(module, secret=None):
+    env = {k: v for k, v in os.environ.items() if k not in ("DJANGO_SECRET_KEY", "DJANGO_SETTINGS_MODULE")}
+    env["DJANGO_SKIP_DOTENV"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if secret is not None:
+        env["DJANGO_SECRET_KEY"] = secret
+    code = f"import {module} as s; print('KEY=' + s.SECRET_KEY)"
+    return subprocess.run(
+        [sys.executable, "-c", code], cwd=BASE_DIR, env=env, capture_output=True, text=True, timeout=60
+    )
+
+
+@pytest.mark.parametrize("secret", [None, "", OLD_PLACEHOLDER])
+def test_production_refuses_to_start_without_a_real_secret_key(secret):
+    proc = _import_settings("config.settings.production", secret)
+    assert proc.returncode != 0, proc.stdout
+    assert "ImproperlyConfigured" in proc.stderr
+    assert "DJANGO_SECRET_KEY" in proc.stderr
+
+
+def test_production_uses_the_configured_secret_key():
+    proc = _import_settings("config.settings.production", REAL_KEY)
+    assert proc.returncode == 0, proc.stderr
+    assert f"KEY={REAL_KEY}" in proc.stdout
+
+
+def test_development_still_starts_without_secret_key():
+    proc = _import_settings("config.settings.development")
+    assert proc.returncode == 0, proc.stderr
+    assert "KEY=" in proc.stdout and proc.stdout.strip() != "KEY="

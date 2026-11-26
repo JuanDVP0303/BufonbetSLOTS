@@ -81,6 +81,10 @@ Sirve `frontend/dist/` con Nginx (ver §6). Cada vez que cambies el front, recom
 
 ## 5. Variables de entorno (`.env` del backend) — CRÍTICO
 
+> Con `config.settings.production`, la app **no arranca** si `DJANGO_SECRET_KEY` falta,
+> está vacía o es el antiguo valor de ejemplo (`ImproperlyConfigured`). Genera una con
+> `python -c 'import secrets; print(secrets.token_urlsafe(64))'`.
+
 ```env
 DJANGO_SECRET_KEY=<cadena larga y aleatoria — genera una nueva, NO la de dev>
 DJANGO_DEBUG=false

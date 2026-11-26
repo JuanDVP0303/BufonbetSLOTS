@@ -4,6 +4,10 @@ from .base import *  # noqa: F401,F403
 DEBUG = True
 ALLOWED_HOSTS = ["*"]
 
+# Solo desarrollo: clave local si no hay DJANGO_SECRET_KEY. Producción nunca la usa.
+if not SECRET_KEY:
+    SECRET_KEY = "insecure-development-only-key-never-use-in-production"
+
 # En local, tu Gangabet puede correr en cualquier puerto: se permite todo origen.
 # La auth va por cabecera (no cookies), así que esto es seguro para pruebas locales.
 # En producción NO se usa: allí manda CORS_ALLOWED_ORIGINS (dominios reales).
