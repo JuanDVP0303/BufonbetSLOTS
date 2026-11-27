@@ -313,6 +313,13 @@ Algunos juegos tienen tiradas gratis, disparadas por símbolos **scatter**:
 Durante una ronda de tiradas gratis, los tiros **no cobran apuesta** y sus premios se
 multiplican. Nuestro iframe encadena las tiradas gratis automáticamente.
 
+### Billetera (seamless)
+
+- `credit_pending`: `true` si el premio aún no se pudo acreditar en tu billetera. La
+  tirada es firme y el crédito se reintenta solo (§10); el saldo devuelto no lo incluye.
+- `replayed`: `true` si es la respuesta a un reintento con la misma `idempotency_key`
+  (la tirada ya registrada; no se ha vuelto a girar ni a cobrar).
+
 ### Jackpot
 
 - `jackpot_triggered` / `jackpot_win`: premio de jackpot (si el juego lo tiene).
@@ -442,8 +449,15 @@ POST {wallet_base_url}/slotforge/wallet/rollback/   # revierte un débito si alg
   el mismo resultado.
 - **`amount`** siempre en unidades menores (§6), siempre ≥ 0.
 - **Firma:** valida SIEMPRE la firma; rechaza lo que no cuadre.
-- **Rollback:** si tras un `debit` algo falla de nuestro lado, llamamos `rollback` con
-  una `idempotency_key` propia para devolver la apuesta.
+- **Rollback:** si el `debit` falla de forma ambigua (timeout, 5xx, respuesta inválida) o
+  algo falla de nuestro lado después de cobrar, llamamos `rollback` con la clave
+  `<ronda>:rollback` y el mismo `amount` para devolver la apuesta. Si no conoces ese
+  débito (nunca te llegó), responde **200 sin mover saldo**.
+- **Reintentos:** un `credit` (premio) o un `rollback` que no podamos entregar se
+  reintenta automáticamente, cada minuto aproximadamente y con **la misma
+  `idempotency_key`**, hasta que lo confirmes. La tirada ya es firme: en la respuesta del
+  giro verás `"credit_pending": true` hasta entonces.
+- Tras un `402` (saldo insuficiente) no hay rollback: no se cobró nada.
 
 ### Activación
 

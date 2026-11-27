@@ -161,6 +161,18 @@ server {
 - El **secreto HMAC** se configura por operador (variable de entorno o valor en BD). En
   producción, guárdalo como variable de entorno, no en texto plano en la BD.
 - Todo por **HTTPS**.
+- **Cron obligatorio** (cada minuto) para no dejar premios ni reembolsos sin entregar:
+
+  ```cron
+  * * * * *  cd /home/deploy/bufonbet && DJANGO_SETTINGS_MODULE=config.settings.production venv/bin/python manage.py process_wallet_outbox
+  ```
+
+  Reintenta los créditos y reembolsos pendientes (misma `idempotency_key`) y reembolsa los
+  débitos huérfanos de peticiones que murieron a medias. Si un movimiento acumula 10+
+  intentos, el comando lo avisa: revísalo con el operador.
+- Los giros de una sesión se serializan con un lock de sesión de PostgreSQL
+  (`pg_advisory_lock`): conecta Django **directo** a PostgreSQL o con un pooler en modo
+  *session*, no en modo *transaction* (PgBouncer transaction pooling rompe ese lock).
 
 ## 9. RTP y versiones de la matemática
 
