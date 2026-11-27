@@ -13,6 +13,7 @@ from app_audit.models import SpinAuditLog
 from app_game.models import Game
 from app_wallet_integration.models import Operator
 from common.pagination import paginate
+from common.throttles import LoginAccountThrottle, LoginIpThrottle, RegisterIpThrottle
 
 from .models import BalanceEntryKind, PlayerWallet, Profile, Role
 from .permissions import IsMaster
@@ -45,6 +46,7 @@ class RegisterView(APIView):
 
     authentication_classes: list = []
     permission_classes: list = []
+    throttle_classes = [RegisterIpThrottle]
 
     def post(self, request):
         ser = RegisterSerializer(data=request.data)
@@ -71,6 +73,8 @@ class LoginView(APIView):
 
     authentication_classes: list = []
     permission_classes: list = []
+    # Por IP y por cuenta: frena la fuerza bruta aunque se reparta entre muchas IPs.
+    throttle_classes = [LoginIpThrottle, LoginAccountThrottle]
 
     def post(self, request):
         email = (request.data.get("email") or "").lower()
