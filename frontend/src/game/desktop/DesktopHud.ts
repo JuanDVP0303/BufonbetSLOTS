@@ -390,7 +390,7 @@ export class DesktopHud {
     if (this.busy === busy) return;
     this.busy = busy;
     this.busySince = 0;
-    this.spin.setEnabled(!busy);
+    // GIRAR sigue activo durante el giro: una segunda pulsación es el slam stop.
     this.minus.setEnabled(!busy && !this.betLocked);
     this.plus.setEnabled(!busy && !this.betLocked);
     this.spin.visual.setAlpha(busy ? D.spin.busyAlpha : 1);

@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import { SYMBOLS, SYMBOL_LABEL, SYMBOL_COLOR, TEX } from "./constants";
-import { CONFIG_MOBILE } from "./mobile/configMobile";
+import { BLUR_SUFFIX } from "./fx/motionBlur";
+import { REEL_TUNING, type ReelTuning } from "./fx/reelTuning";
 
 interface Cell {
   container: Phaser.GameObjects.Container;
@@ -8,36 +9,62 @@ interface Cell {
   bg: Phaser.GameObjects.Image; // fondo de color (solo placeholder)
   sprite: Phaser.GameObjects.Image; // imagen del tema (si el símbolo la tiene)
   label: Phaser.GameObjects.Text;
-  // Caché de lo último que se pintó en la celda: render() solo llama a setCell()
-  // si cambia el símbolo o el estado de "desenfoque" (antes: 25 setCell por frame
-  // aunque el carrete estuviera quieto — y en símbolos sin arte, label.setColor()
-  // regeneraba la textura canvas del texto en CADA frame).
+  // Caché de lo último pintado: render() solo llama a setCell() si cambia el símbolo
+  // o el desenfoque.
   sym?: string;
   blur?: boolean;
 }
 
-/** Opciones del modo escritorio. Móvil no pasa nada y queda exactamente igual. */
+/** Opciones del modo escritorio. */
 export interface ReelOptions {
   // false = sin máscara propia: la escena enmascara TODOS los carretes con una sola
   // máscara (1 pasada de stencil por frame en vez de una por carrete).
   ownMask?: boolean;
-  // Sufijo de la textura horneada (sombra/contorno pre-renderizados, ver
-  // desktop/assetsDesktop.ts). Si `sym-X<sufijo>` existe, se usa en vez de `sym-X`.
+  // Sufijo de la textura horneada (sombra/contorno, ver desktop/assetsDesktop.ts). Si
+  // `sym-X<sufijo>` existe, se usa en vez de `sym-X`.
   textureSuffix?: string;
-  // Escala del símbolo = "contain" en la celda × este factor (p. ej. 1.08: casi
-  // tocan los bordes de la celda). Sin definir = ajuste de siempre (móvil).
+  // Escala del símbolo = "contain" en la celda × este factor. Sin definir = ajuste
+  // por área (móvil).
   symbolScale?: number;
-  // Con símbolos más grandes que la celda, las celdas de la tira justo encima y
-  // debajo de la ventana asomarían un borde en reposo: se ocultan mientras el
-  // carrete está detenido exactamente en una posición entera.
+  // Con símbolos más grandes que la celda, las celdas de fuera de la ventana
+  // asomarían un borde en reposo: se ocultan con el carrete parado.
   hideEdgeCellsAtRest?: boolean;
 }
 
+/** Cómo frena un carrete. */
+export interface StopOptions {
+  /** Cuánto sigue girando antes de empezar a frenar (ms desde ahora). */
+  delayMs: number;
+  /** Rodillo en tensión: sigue girando más rápido un rato y frena más lento. */
+  anticipation?: boolean;
+  /** Se llama cuando empieza la fase de tensión (para luces y sonido). */
+  onAnticipationStart?: () => void;
+}
+
+type Phase = "idle" | "windup" | "accel" | "cruise" | "anticipate" | "decel" | "settle";
+
+interface StopRequest extends StopOptions {
+  target: string[];
+  at: number; // ms del reloj del giro
+  resolve: () => void;
+  promise: Promise<void>;
+}
+
+const easeInOutSine = (t: number) => -(Math.cos(Math.PI * t) - 1) / 2;
+
 /**
- * Un carrete (columna). Parametrizado por nº de filas y tamaño de símbolo, así
- * sirve para cualquier rejilla (3x3, 5x3, 6x4…). Modelo de "banda virtual":
- * `position` (en símbolos) avanza en el giro y se frena con easeOut sobre el
- * objetivo que envía el servidor.
+ * Un carrete (columna) de cualquier rejilla. Modelo de "banda virtual" con FÍSICA
+ * POR FOTOGRAMA (sin tweens en el giro):
+ *
+ *   windup → accel → cruise → (anticipate) → decel → settle → idle
+ *
+ * - Los símbolos CAEN (la posición crece hacia abajo).
+ * - El frenado arranca con la MISMA velocidad que llevaba el carrete (curva cúbica con
+ *   velocidad inicial igualada): ni se congela ni da saltos. Se pasa un poco del
+ *   objetivo y vuelve a su sitio.
+ * - Cada carrete sigue girando hasta su turno de parada: el escalonado es real.
+ * - Con velocidad alta se dibuja la textura desenfocada (fx/motionBlur), que se va
+ *   aclarando sola al frenar.
  */
 export class Reel {
   private scene: Phaser.Scene;
@@ -46,30 +73,30 @@ export class Reel {
   private strip: string[] = [];
   private readonly L = 64;
 
+  /** Posición en símbolos (crece hacia abajo). */
   public position = 0;
-  public spinning = false;
-  private readonly speed = 26;
   private rows: number;
-  private size: number; // ANCHO de columna/celda (también usado para el espaciado horizontal)
-  private cellH: number; // ALTO de celda — CORRECCIÓN 4: igual a `size` en escritorio (celda
-  // cuadrada); en móvil puede ser distinto (celdas 4:5, ver SlotScene.computeLayoutMobile).
+  private size: number; // ANCHO de columna/celda
+  private cellH: number; // ALTO de celda
   private anticipationOverlay?: Phaser.GameObjects.Image;
   private anticipationTween?: Phaser.Tweens.Tween;
   private maskG?: Phaser.GameObjects.Graphics;
   private textureSuffix?: string;
   private symbolScale?: number;
   private hideEdgeCellsAtRest = false;
-  // render() sin trabajo si nada cambió desde el último frame.
   private lastRenderedPos = Number.NaN;
   private dirty = true;
 
-  // SOLO MÓVIL (Fase 4): estado del arranque (tirón hacia atrás + rampa de
-  // aceleración) y de turbo/anticipación, usados únicamente en update()/stop()
-  // cuando `this.mobile` es true. Desktop nunca toca estos campos.
-  private rampElapsed = 0;
-  private inPullBack = false;
+  // --- Física del giro ---
+  private phase: Phase = "idle";
+  private v = 0; // símbolos/s (positivo = caen)
+  private phaseT = 0; // ms en la fase actual
+  private clock = 0; // ms desde startSpin()
   private turboActive = false;
-  private anticipationActive = false;
+  private stopReq?: StopRequest;
+  private slamReq = false;
+  private decel?: { from: number; dist: number; T: number; land: number; settleMs: number; overshoot: number };
+  private landing?: StopRequest;
 
   constructor(
     scene: Phaser.Scene,
@@ -78,23 +105,15 @@ export class Reel {
     private colIndex: number,
     rows: number,
     symbolSize: number,
-    // Códigos REALES del casino para el desenfoque del giro (los que tienen imagen).
-    // Si no se pasan, cae a los símbolos por defecto (evita mostrar placeholders al girar).
+    // Códigos REALES del casino para la banda de relleno (los que tienen imagen).
     blurPool?: string[],
-    // SOLO MÓVIL (Fase 2 — ver SlotScene.buildReels): sin el marco/casilla gris
-    // por celda (los símbolos "flotan" sobre el panel compartido) y con un
-    // sombreado/brillo suave en el arte. Escritorio no pasa estos flags y
-    // queda exactamente como antes.
+    // Sin marco por celda (los símbolos "flotan" sobre el panel compartido).
     private flatCells = false,
+    // Sombra/contorno del arte y encaje por área.
     private symbolFx = false,
-    // SOLO MÓVIL (Fase 4): activa la aceleración/frenado/turbo/anticipación
-    // nuevos (ver CONFIG_MOBILE.reel). Desktop no lo pasa y sigue exactamente
-    // como antes (velocidad fija, frenado con overshoot fijo, sin blur).
+    // Diseño móvil: su propio ajuste de física (REEL_TUNING.mobile) y preFX por sprite.
     private mobile = false,
-    // CORRECCIÓN 4 (punto 3, SOLO MÓVIL): alto de celda, si es distinto del
-    // ancho (`symbolSize`) — celdas 4:5 en vez de cuadradas. Por defecto es
-    // igual a `symbolSize` (celda cuadrada): escritorio no pasa este
-    // parámetro y queda exactamente como antes.
+    // Alto de celda si es distinto del ancho (celdas 4:5 en móvil).
     cellH: number = symbolSize,
     opts: ReelOptions = {}
   ) {
@@ -112,15 +131,6 @@ export class Reel {
       this.strip.push(Phaser.Utils.Array.GetRandom(pool));
     }
 
-    const frameW = this.size;
-    const frameH = this.cellH;
-    // CORRECCIÓN 2 (punto 2, SOLO MÓVIL): 88% pedido — el fallback de ventana
-    // angosta no táctil conserva el 90% de siempre. CORRECCIÓN 4 (punto 3):
-    // ancho y alto de encaje POR SEPARADO (celda ya no es necesariamente
-    // cuadrada). FASE 2 DESKTOP (punto 6): escritorio real también pasa a
-    // 88% — usa `symbolFx` (true en móvil Y en escritorio real, ver
-    // buildReels en SlotScene.ts), no `this.mobile` (que solo controla la
-    // FÍSICA del giro, sin relación con el tamaño de encaje del símbolo).
     const artRatio = this.symbolFx ? 0.82 : 0.9;
     const artW = Math.round(this.size * artRatio);
     const artH = Math.round(this.cellH * artRatio);
@@ -128,8 +138,8 @@ export class Reel {
     for (let i = 0; i < rows + 2; i++) {
       const frame = scene.add
         .image(0, 0, TEX.cellFrame)
-        .setDisplaySize(frameW, frameH)
-        .setVisible(!this.flatCells); // móvil: sin cuadro gris, el símbolo flota
+        .setDisplaySize(this.size, this.cellH)
+        .setVisible(!this.flatCells);
       const bg = scene.add.image(0, 0, TEX.cell).setDisplaySize(artW, artH).setVisible(false);
       const sprite = scene.add.image(0, 0, TEX.cell).setDisplaySize(artW, artH).setVisible(false);
       const label = scene.add
@@ -141,13 +151,8 @@ export class Reel {
         })
         .setOrigin(0.5);
       if (this.symbolFx) {
-        // CORRECCIÓN 2 (punto 2): antes había un `addGlow` BLANCO alrededor
-        // del símbolo — exactamente el "borde blanco tipo pegatina" que se
-        // pidió quitar. Se reemplaza por un halo OSCURO muy fino (actúa como
-        // outline de contacto) + la sombra suave de siempre. preFX es de
-        // Phaser 3.60+: se aplica una sola vez por sprite, no en cada setCell.
-        // Escritorio (textureSuffix): sombra/contorno ya HORNEADOS en la textura —
-        // sin preFX (cada uno re-renderizaba el sprite por framebuffer en CADA frame).
+        // Móvil: halo oscuro fino + sombra suave por preFX. Escritorio: ya horneados en
+        // la textura (sin preFX, que re-renderiza el sprite en cada frame).
         if (!this.textureSuffix) {
           sprite.preFX?.addShadow(0, 0.06, 0.04, 1, 0x000000, 6, 0.5);
           sprite.preFX?.addGlow(0x1a0f05, 0.5, 0, false, 0.08, 4);
@@ -175,10 +180,21 @@ export class Reel {
     return this.container;
   }
 
-  /**
-   * Reposiciona/redimensiona el carrete SIN recrearlo (resize de ventana en
-   * escritorio): mismas celdas/sprites, solo cambian posición, tamaños y máscara.
-   */
+  /** true mientras el carrete se mueve (desde startSpin hasta que aterriza). */
+  get isSpinning(): boolean {
+    return this.phase !== "idle";
+  }
+
+  /** Velocidad actual en símbolos/s (para efectos que dependen del giro). */
+  get speed(): number {
+    return this.v;
+  }
+
+  private tuning(): ReelTuning {
+    return this.mobile ? REEL_TUNING.mobile : REEL_TUNING.desktop;
+  }
+
+  /** Reposiciona/redimensiona el carrete SIN recrearlo (resize de ventana). */
   layout(x: number, topY: number, size: number, cellH: number) {
     this.size = size;
     this.cellH = cellH;
@@ -206,40 +222,15 @@ export class Reel {
     this.render();
   }
 
-  private setCell(cell: Cell, symbol: string) {
+  private setCell(cell: Cell, symbol: string, blur: boolean) {
     const texKey = `sym-${symbol}`;
     const artRatio = this.symbolFx ? 0.82 : 0.9;
     const artW = Math.round(this.size * artRatio);
     const artH = Math.round(this.cellH * artRatio);
     if (this.scene.textures.exists(texKey)) {
       const src = this.scene.textures.get(texKey).getSourceImage();
-      // CORRECCIÓN 4 (punto 3, SOLO MÓVIL): "normaliza todos los símbolos a
-      // la misma altura visual" — en vez de encajar cada imagen por su lado
-      // más chico (ancho O alto, lo que dé un símbolo más chico — lo que ya
-      // hacía que Marge/Bart/Lisa se vieran de tamaños distintos según la
-      // proporción de CADA imagen), se escala SIEMPRE por la altura. Si algún
-      // símbolo queda más ancho que la celda, la máscara de la columna lo
-      // recorta por los costados — se prioriza la altura pareja, como se pidió.
-      // CORRECCIÓN 6 (punto 8) + CORRECCIÓN 7 (punto 5): igualar solo la
-      // ALTURA no basta — un personaje angosto (p. ej. Marge, con el pelo
-      // alto y angosto) ocupa menos ÁREA que uno más ancho aunque mida lo
-      // mismo de alto, y se percibe más chico. `areaFit` escala por el ÁREA
-      // (ancho×alto) en vez de solo la altura, usando como referencia un
-      // símbolo "cuadrado" que llena `artH` (para uno ya cuadrado o ancho,
-      // `areaFit <= heightFit`, así que `Math.max` no cambia nada — coincide
-      // exacto con el comportamiento de la Corrección 4). Para uno angosto,
-      // `areaFit > heightFit`: se deja crecer más allá de `artH`. El primer
-      // tope (Corrección 6) era `cellH` exacto —matemáticamente seguro, pero
-      // demasiado conservador: en la práctica seguía recortando casi todo el
-      // impulso del área para Marge (se notó "sigue angosta, pero menos").
-      // Se amplía un 10% más allá de `cellH`: el margen entre celdas casi
-      // siempre tiene algo de relleno transparente propio en el PNG (los
-      // sprites rara vez están recortados a cuadro exacto), así que ese 10%
-      // extra normalmente cae en ese relleno antes de tocar al vecino de
-      // verdad. FASE 2 DESKTOP (punto 6): escritorio real también normaliza
-      // por área ahora — `symbolFx` (no `this.mobile`, que es solo la física
-      // del giro) es true en móvil Y en escritorio real; el fallback de
-      // ventana angosta no táctil sigue con el ajuste por el lado más chico.
+      // Ajuste: escritorio "contain" × symbolScale; móvil por ÁREA (un símbolo angosto
+      // se ve tan grande como uno ancho), con tope un 10 % por encima del alto de celda.
       const heightFit = artH / src.height;
       const areaFit = artH / Math.sqrt(src.width * src.height);
       const maxFit = (this.cellH * 1.1) / src.height;
@@ -248,57 +239,55 @@ export class Reel {
         : this.symbolFx
           ? Math.min(Math.max(heightFit, areaFit), maxFit)
           : Math.min(artW / src.width, artH / src.height);
-      // SOLO MÓVIL (Fase 4, regla 2): mientras gira, "desenfoque falso" — se
-      // estira el símbolo en Y y se le baja el alpha (no hay sprite -blur por
-      // símbolo todavía). Reutiliza el mismo `sprite` de siempre: no crea
-      // objetos nuevos por frame. Al detenerse (this.spinning=false) vuelve a
-      // su forma normal en el siguiente render().
-      const blur = this.mobile && this.spinning;
-      const sy = blur ? CONFIG_MOBILE.reel.blurScaleY : 1;
-      // Escritorio: textura con sombra/contorno horneados (misma escala visual).
+      // Textura a dibujar: horneada (escritorio) y, girando rápido, su versión
+      // desenfocada. `bakeScale` = px horneados por px del original.
       let drawKey = texKey;
-      let bakeMul = 1;
-      if (this.textureSuffix) {
-        const bakedKey = texKey + this.textureSuffix;
-        if (this.scene.textures.exists(bakedKey)) {
-          drawKey = bakedKey;
-          const data = (this.scene.textures.get(bakedKey) as unknown as { customData: { bakeScale?: number } }).customData;
-          bakeMul = 1 / (data.bakeScale ?? 1);
-        }
+      if (this.textureSuffix && this.scene.textures.exists(texKey + this.textureSuffix)) {
+        drawKey = texKey + this.textureSuffix;
       }
+      if (blur && this.scene.textures.exists(drawKey + BLUR_SUFFIX)) drawKey += BLUR_SUFFIX;
+      const data = (this.scene.textures.get(drawKey) as unknown as { customData?: { bakeScale?: number } }).customData;
+      const bakeMul = 1 / (data?.bakeScale ?? 1);
+      const sy = blur ? 1.04 : 1;
       cell.sprite
         .setTexture(drawKey)
         .setScale(fitScale * bakeMul, fitScale * sy * bakeMul)
-        .setAlpha(blur ? CONFIG_MOBILE.reel.blurAlpha : 1)
+        .setAlpha(1)
         .setVisible(true);
       cell.bg.setVisible(false);
       cell.label.setVisible(false);
     } else {
-      cell.bg.setVisible(true).setTint(SYMBOL_COLOR[symbol] ?? 0xffffff);
-      cell.label.setVisible(true).setText(SYMBOL_LABEL[symbol] ?? symbol);
+      cell.bg.setVisible(true).setTint(SYMBOL_COLOR[symbol] ?? 0xffffff).setAlpha(blur ? 0.7 : 1);
+      cell.label.setVisible(true).setText(SYMBOL_LABEL[symbol] ?? symbol).setAlpha(blur ? 0.55 : 1);
       cell.label.setColor(symbol === "WILD" ? "#7a4f00" : "#0b0f1a");
       cell.sprite.setVisible(false);
     }
   }
 
+  private idx(k: number): number {
+    return ((k % this.L) + this.L) % this.L;
+  }
+
+  /**
+   * Celda j (0..rows+1) muestra la banda en k = base + 1 - j, con fila visual
+   * (frac + j - 1): j=0 entra por arriba, j=1..rows son las filas visibles en reposo
+   * y j=rows+1 queda por debajo. En reposo, la fila r muestra strip[base - r].
+   */
   render() {
     if (!this.dirty && this.position === this.lastRenderedPos) return;
     this.lastRenderedPos = this.position;
     const base = Math.floor(this.position);
-    // CORRECCIÓN 4: el desplazamiento vertical es por ALTO de celda, no por
-    // ancho (antes usaba `this.size` para ambos ejes, invisible mientras la
-    // celda era cuadrada — con celdas 4:5 esto habría girado "raro").
-    const off = (this.position - base) * this.cellH;
-    const edgeHidden = this.hideEdgeCellsAtRest && off === 0;
+    const frac = this.position - base;
+    const atRest = frac === 0 && this.phase === "idle";
+    const blur = this.phase !== "idle" && Math.abs(this.v) >= this.tuning().blurMinSpeed;
     const last = this.cells.length - 1;
-    for (let i = 0; i < this.cells.length; i++) {
-      const cell = this.cells[i];
-      cell.container.y = (i - 1) * this.cellH - off + this.cellH / 2;
-      if (this.hideEdgeCellsAtRest) cell.container.setVisible(!(edgeHidden && (i === 0 || i === last)));
-      const symbol = this.strip[(((base + (i - 1)) % this.L) + this.L) % this.L];
-      const blur = this.mobile && this.spinning;
+    for (let j = 0; j < this.cells.length; j++) {
+      const cell = this.cells[j];
+      cell.container.y = (frac + j - 1) * this.cellH + this.cellH / 2;
+      if (this.hideEdgeCellsAtRest) cell.container.setVisible(!(atRest && (j === 0 || j === last)));
+      const symbol = this.strip[this.idx(base + 1 - j)];
       if (this.dirty || cell.sym !== symbol || cell.blur !== blur) {
-        this.setCell(cell, symbol);
+        this.setCell(cell, symbol, blur);
         cell.sym = symbol;
         cell.blur = blur;
       }
@@ -306,120 +295,203 @@ export class Reel {
     this.dirty = false;
   }
 
-  startSpin() {
-    this.spinning = true;
-    this.dirty = true;
-    if (this.mobile) {
-      // SOLO MÓVIL (Fase 4, regla 1): reinicia el tirón hacia atrás + rampa de
-      // aceleración cada vez que arranca un giro nuevo.
-      this.rampElapsed = 0;
-      this.inPullBack = CONFIG_MOBILE.reel.pullBackMs > 0;
-    }
-  }
-
-  // SOLO MÓVIL (Fase 4): activa/desactiva la velocidad de turbo (se llama
-  // antes de `startSpin`). Desktop nunca lee `turboActive`.
+  // ------------------------------------------------------------------ //
+  // Giro
+  // ------------------------------------------------------------------ //
   setTurbo(on: boolean) {
     this.turboActive = on;
   }
 
-  update(dtMs: number) {
-    if (!this.spinning) return;
-
-    if (!this.mobile) {
-      // ESCRITORIO: exactamente como antes — velocidad fija, sin rampas.
-      this.position += (this.speed * dtMs) / 1000;
-      if (this.position >= this.L) this.position -= this.L;
-      return;
-    }
-
-    // SOLO MÓVIL (Fase 4, regla 1): tirón hacia atrás breve (velocidad
-    // negativa que se suaviza a 0) y luego aceleración suave hasta la
-    // velocidad crucero (más rápida en turbo). El giro en curso siempre
-    // llega a velocidad completa; solo cambia CÓMO se llega, no el resultado.
-    const cfg = CONFIG_MOBILE.reel;
-    this.rampElapsed += dtMs;
-    let speedFactor: number;
-    if (this.inPullBack) {
-      const t = Math.min(1, this.rampElapsed / Math.max(1, cfg.pullBackMs));
-      speedFactor = -0.3 * (1 - t);
-      if (t >= 1) {
-        this.inPullBack = false;
-        this.rampElapsed = 0;
-      }
-    } else {
-      speedFactor = Math.min(1, this.rampElapsed / Math.max(1, cfg.accelMs));
-    }
-    const cruise = cfg.cruiseSpeed * (this.turboActive ? cfg.turboCruiseSpeedMult : 1);
-    const anticipationMult = this.anticipationActive ? cfg.anticipationSpeedMult : 1;
-    this.position += (cruise * anticipationMult * speedFactor * dtMs) / 1000;
-    if (this.position >= this.L) this.position -= this.L;
-    if (this.position < 0) this.position += this.L;
+  startSpin() {
+    this.container.setScale(1);
+    this.phase = "windup";
+    this.phaseT = 0;
+    this.clock = 0;
+    this.v = 0;
+    this.stopReq = undefined;
+    this.landing = undefined;
+    this.decel = undefined;
+    this.slamReq = false;
+    this.dirty = true;
   }
 
-  // Frenado con rebote: primero se pasa un poco del objetivo (overshoot, como si el
-  // peso del carrete siguiera un instante) y luego se asienta suavemente, en vez de
-  // frenar en seco. Al terminar, un golpe de "impacto" (squash) da sensación de peso.
-  stop(target: string[], delayMs: number, durationMs = 650): Promise<void> {
-    this.spinning = false;
-    this.dirty = true;
-    const base = Math.floor(this.position);
-    const s = base + 6 + this.colIndex * 3;
-    for (let r = 0; r < this.rows; r++) {
-      this.strip[(((s + r) % this.L) + this.L) % this.L] = target[r];
+  /**
+   * Programa la parada en `target` (de arriba abajo). El carrete sigue girando
+   * `delayMs` y luego frena. Idempotente por giro: una segunda llamada devuelve la
+   * misma promesa. Se resuelve cuando el carrete aterriza.
+   */
+  scheduleStop(target: string[], opts: StopOptions): Promise<void> {
+    if (this.stopReq) return this.stopReq.promise;
+    if (this.landing) return this.landing.promise;
+    if (this.phase === "idle") {
+      // Sin giro en curso (p. ej. tras un error): se coloca directamente.
+      this.placeAt(Math.floor(this.position), target);
+      return Promise.resolve();
     }
-    // SOLO MÓVIL (Fase 4, regla 4): en turbo el carrete casi no se "pasa" del
-    // objetivo (overshoot chico) — así el frenado se ve seco/rápido, sin el
-    // rebote marcado del giro normal. Escritorio conserva el 0.3 fijo de siempre.
-    const overshoot = this.mobile && this.turboActive ? CONFIG_MOBILE.reel.turboOvershoot : 0.3;
-    const phase1 = Math.round(durationMs * 0.72);
-    const phase2 = Math.max(90, durationMs - phase1);
-    return new Promise((resolve) => {
-      this.scene.tweens.add({
-        targets: this,
-        position: s + overshoot,
-        duration: phase1,
-        delay: delayMs,
-        ease: "Cubic.easeOut",
-        onComplete: () => {
-          this.scene.tweens.add({
-            targets: this,
-            position: s,
-            duration: phase2,
-            ease: "Sine.easeOut",
-            onComplete: () => {
-              this.position = s % this.L;
-              this.render();
-              this.bounceImpact();
-              resolve();
-            },
-          });
-        },
-      });
-    });
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => (resolve = r));
+    this.stopReq = { ...opts, target, at: this.clock + Math.max(0, opts.delayMs), resolve, promise };
+    if (this.slamReq) this.beginDecel("slam");
+    return promise;
+  }
+
+  /** Parada inmediata (slam stop): frena YA, sin anticipación. */
+  slam() {
+    this.slamReq = true;
+    if (this.stopReq && this.phase !== "decel" && this.phase !== "settle") this.beginDecel("slam");
+  }
+
+  update(dtMs: number) {
+    if (this.phase === "idle") return;
+    // Un frame largo (pestaña en segundo plano) no debe teletransportar el carrete.
+    const dt = Math.min(dtMs, 50);
+    this.clock += dt;
+    this.phaseT += dt;
+    const tn = this.tuning();
+    const turbo = this.turboActive;
+    const cruise = tn.cruise * (turbo ? tn.turboMult : 1);
+
+    switch (this.phase) {
+      case "windup": {
+        const dur = turbo ? tn.windupMs * 0.5 : tn.windupMs;
+        const k = Math.min(1, this.phaseT / dur);
+        this.v = -tn.windupSpeed * Math.sin(Math.PI * k);
+        if (k >= 1) this.enter("accel");
+        break;
+      }
+      case "accel": {
+        const dur = turbo ? tn.accelMs * 0.6 : tn.accelMs;
+        const k = Math.min(1, this.phaseT / dur);
+        this.v = cruise * k * k;
+        if (k >= 1) this.enter("cruise");
+        break;
+      }
+      case "cruise": {
+        this.v = cruise;
+        const req = this.stopReq;
+        if (req && this.clock >= req.at) {
+          if (req.anticipation && !this.slamReq) {
+            this.enter("anticipate");
+            req.onAnticipationStart?.();
+          } else {
+            this.beginDecel("normal");
+          }
+        }
+        break;
+      }
+      case "anticipate": {
+        const target = cruise * tn.anticipationSpeedMult;
+        this.v += (target - this.v) * Math.min(1, dt / 180);
+        const dur = turbo ? tn.turboAnticipationMs : tn.anticipationMs;
+        if (this.phaseT >= dur) this.beginDecel("anticipation");
+        break;
+      }
+      case "decel": {
+        const d = this.decel!;
+        const k = Math.min(1, this.phaseT / d.T);
+        const inv = 1 - k;
+        this.position = d.from + d.dist * (1 - inv * inv * inv);
+        this.v = (3 * d.dist * inv * inv) / (d.T / 1000);
+        if (k >= 1) this.enter("settle");
+        return;
+      }
+      case "settle": {
+        const d = this.decel!;
+        const k = Math.min(1, this.phaseT / d.settleMs);
+        this.position = d.land + d.overshoot * (1 - easeInOutSine(k));
+        this.v = 0;
+        if (k >= 1) this.land();
+        return;
+      }
+    }
+    this.position += (this.v * dt) / 1000;
+  }
+
+  private enter(phase: Phase) {
+    this.phase = phase;
+    this.phaseT = 0;
+  }
+
+  /**
+   * Empieza el frenado hacia el objetivo pedido. La distancia se elige para que la
+   * curva cúbica arranque EXACTAMENTE a la velocidad actual (sin saltos) y para que
+   * los símbolos objetivo se escriban en la banda fuera de la vista.
+   */
+  private beginDecel(kind: "normal" | "anticipation" | "slam") {
+    const req = this.stopReq;
+    if (!req) return;
+    const tn = this.tuning();
+    const turbo = this.turboActive;
+    const cruise = tn.cruise * (turbo ? tn.turboMult : 1);
+    let want = turbo ? tn.turboDecelMs : tn.decelMs;
+    if (kind === "anticipation") want *= tn.anticipationDecelMult;
+    const v0 = Math.max(this.v, cruise * 0.5);
+    const base = Math.floor(this.position);
+    // Lo visible es k ∈ [base - rows, base + 1]: el objetivo (k = land - r) va más allá.
+    const minLand = base + this.rows + 1;
+    const ideal = this.position + (v0 * (want / 1000)) / 3;
+    const land = Math.max(minLand, Math.ceil(ideal));
+    let overshoot = turbo ? tn.turboOvershoot : tn.overshoot;
+    if (kind === "anticipation") overshoot *= 1.5;
+    if (kind === "slam") overshoot = 0.05;
+    const dist = land + overshoot - this.position;
+    const T = kind === "slam" ? tn.slamMs : Math.max(80, ((3 * dist) / v0) * 1000);
+    for (let r = 0; r < this.rows; r++) this.strip[this.idx(land - r)] = req.target[r];
+    this.decel = {
+      from: this.position,
+      dist,
+      T,
+      land,
+      overshoot,
+      settleMs: turbo || kind === "slam" ? tn.turboSettleMs : tn.settleMs,
+    };
+    this.landing = req;
+    this.stopReq = undefined;
+    this.dirty = true;
+    this.enter("decel");
+  }
+
+  private land() {
+    const req = this.landing;
+    const land = this.decel?.land ?? Math.round(this.position);
+    this.position = this.idx(land);
+    this.v = 0;
+    this.phase = "idle";
+    this.phaseT = 0;
+    this.decel = undefined;
+    this.dirty = true;
+    this.render();
+    this.bounceImpact();
+    req?.resolve();
+  }
+
+  /** Coloca el objetivo sin animación (carrete parado). */
+  private placeAt(base: number, target: string[]) {
+    for (let r = 0; r < this.rows; r++) this.strip[this.idx(base - r)] = target[r];
+    this.position = this.idx(base);
+    this.dirty = true;
+    this.render();
   }
 
   private bounceImpact() {
-    // SOLO MÓVIL (Fase 4, regla 4): "sin rebote exagerado" en turbo — squash
-    // casi imperceptible. Escritorio y el móvil normal usan el golpe de
-    // siempre (0.92).
-    const squashY = this.mobile && this.turboActive ? CONFIG_MOBILE.reel.turboSquashY : 0.92;
+    const tn = this.tuning();
+    const squashY = this.turboActive ? tn.turboLandSquash : tn.landSquash;
     this.container.setScale(1, squashY);
     this.scene.tweens.add({
       targets: this.container,
       scaleX: 1,
       scaleY: 1,
-      duration: 160,
+      duration: 170,
       ease: "Back.easeOut",
     });
   }
 
-  // Aro dorado pulsante mientras el carrete sigue girando (se activa/desactiva desde
-  // la escena cuando faltan pocos carretes por frenar y ya hay scatters en camino).
+  // ------------------------------------------------------------------ //
+  // Efectos sobre el carrete
+  // ------------------------------------------------------------------ //
+
+  /** Resplandor pulsante sobre el carrete en tensión (anticipación). */
   setAnticipation(on: boolean) {
-    // SOLO MÓVIL (Fase 4, regla 5): además del aro dorado ya existente, el
-    // carrete en anticipación gira más lento (ver el multiplicador en update()).
-    this.anticipationActive = this.mobile && on;
     if (on) {
       if (!this.anticipationOverlay) {
         const h = this.rows * this.cellH;
@@ -435,8 +507,8 @@ export class Reel {
       this.anticipationOverlay.setVisible(true).setAlpha(0.25);
       this.anticipationTween = this.scene.tweens.add({
         targets: this.anticipationOverlay,
-        alpha: 0.8,
-        duration: 260,
+        alpha: 0.85,
+        duration: 220,
         yoyo: true,
         repeat: -1,
         ease: "Sine.easeInOut",
@@ -448,40 +520,20 @@ export class Reel {
     }
   }
 
-  // Pulso continuo sobre una celda ganadora. Devuelve una función para
-  // apagarlo cuando la escena limpia el estado de la victoria. `color`
-  // (nuevo parámetro, opcional — los llamadores de escritorio no lo pasan,
-  // así que siguen con el dorado de siempre, CERO cambio ahí) es el color de
-  // esa combinación ganadora (ver SlotScene.winColorFor) — SOLO lo usa la
-  // rama móvil nueva, de abajo.
+  /**
+   * Pulso continuo sobre una celda ganadora. Devuelve la función que lo apaga.
+   * `color` = color de esa combinación ganadora.
+   */
   pulseCell(row: number, color: number = 0xffe066): () => void {
     const cell = this.cells[row + 1];
     if (!cell) return () => {};
-    // Tamaño UNIFORME (no `size`×`cellH` por separado): en escritorio la celda
-    // es cuadrada (size===cellH), así que esto no cambia nada ahí — en móvil
-    // la celda es 4:5 (CONFIG_MOBILE.grid.cellAspectHW), y estirar un círculo
-    // a un rectángulo no cuadrado lo convierte en una elipse que, con blend
-    // ADD y tan oversized, se leía como "un cuadro más claro" detrás del
-    // símbolo en vez de un resplandor redondo — se usa el lado MÁS CHICO de
-    // la celda para que el glow siga siendo un círculo limpio en los dos modos.
+    // Círculo limpio aunque la celda no sea cuadrada (móvil 4:5).
     const glowSize = Math.min(this.size, this.cellH) * 1.3;
 
-    // REORGANIZACIÓN móvil (pedido explícito): sin "bounce" (nada de escalar
-    // el contenedor) — el símbolo queda QUIETO; solo "alumbra" (resplandor
-    // que respira en alpha, no en tamaño) + una ESTELA que gira alrededor,
-    // en el color de esa combinación. Escritorio/fallback: rama de abajo,
-    // SIN TOCAR (bounce + glow dorado fijo de siempre).
     if (this.mobile) {
-      // CORRECCIÓN (pedido, captura): glow/estela van DIRECTO a la escena
-      // (no dentro de `cell.container`) con un depth explícito alto — antes,
-      // al vivir dentro de la celda (profundidad implícita 0, como todo
-      // símbolo), la estela se escondía detrás de la celda VECINA cada vez
-      // que giraba más allá del borde de "su" celda (contenedores hermanos
-      // se dibujan en orden de inserción, no por superposición real). Así
-      // queda SIEMPRE por encima de todos los símbolos, sin importar hacia
-      // dónde gire. `cellCenter(row)` da la posición absoluta real.
-      // CORRECCIÓN (pedido): circunferencia más chica — tamaño PROPIO para
-      // móvil (no el `glowSize` de escritorio, de abajo, que no se toca).
+      // Móvil: el símbolo queda quieto; "alumbra" (resplandor que respira) y una
+      // estela gira alrededor. Van directo a la escena con depth alto para no quedar
+      // detrás de la celda vecina.
       const center = this.cellCenter(row);
       const mobileGlowSize = Math.min(this.size, this.cellH) * 1.0;
       const glow = this.scene.add
@@ -500,10 +552,6 @@ export class Reel {
         ease: "Sine.easeInOut",
       });
 
-      // Estela: un arco corto que se desvanece hacia la "cola" (varios
-      // segmentos con alpha decreciente, más GRUESOS que antes — pedido),
-      // dibujado una sola vez y luego ROTADO como un todo (Graphics.angle) —
-      // así "gira" sin recalcular posiciones cuadro a cuadro.
       const trail = this.scene.add.graphics().setPosition(center.x, center.y).setDepth(7);
       const trailR = mobileGlowSize * 0.5;
       const arcSpanDeg = 80;
@@ -511,42 +559,28 @@ export class Reel {
       for (let i = 0; i < segs; i++) {
         const a0 = Phaser.Math.DegToRad((i / segs) * arcSpanDeg);
         const a1 = Phaser.Math.DegToRad(((i + 1) / segs) * arcSpanDeg);
-        const alpha = 0.85 * (1 - i / segs);
-        trail.lineStyle(6, color, alpha);
+        trail.lineStyle(6, color, 0.85 * (1 - i / segs));
         trail.beginPath();
         trail.arc(0, 0, trailR, a0, a1);
         trail.strokePath();
       }
       trail.setBlendMode(Phaser.BlendModes.ADD);
-      // Pedido: "como un hada volando alegre" — nada de velocidad constante.
-      // Se encadenan varios tramos CORTOS con duraciones/eases distintos
-      // (uno con rebote, "Back") en vez de una sola vuelta pareja — se nota
-      // una vuelta irregular, acelerando y frenando distinto cada tramo.
-      // Deltas RELATIVOS ("+=") en vez de ángulos absolutos: así cada tramo
-      // suma sobre el valor actual sin importar cuántas vueltas lleva dadas
-      // — con un ángulo absoluto (70, 150, 230...) el segundo lap habría
-      // animado HACIA ATRÁS (de 360 a 70), un salto brusco en reversa.
-      const lap = [
-        { angle: "+=70", duration: 260, ease: "Sine.easeIn" },
-        { angle: "+=80", duration: 180, ease: "Sine.easeOut" },
-        { angle: "+=80", duration: 300, ease: "Back.easeInOut" },
-        { angle: "+=70", duration: 160, ease: "Sine.easeIn" },
-        { angle: "+=60", duration: 260, ease: "Sine.easeOut" },
-      ];
+      // Vuelta irregular (tramos con distinto ritmo), con deltas relativos.
       const trailTween = this.scene.tweens.chain({
         targets: trail,
         loop: -1,
-        tweens: lap,
+        tweens: [
+          { angle: "+=70", duration: 260, ease: "Sine.easeIn" },
+          { angle: "+=80", duration: 180, ease: "Sine.easeOut" },
+          { angle: "+=80", duration: 300, ease: "Back.easeInOut" },
+          { angle: "+=70", duration: 160, ease: "Sine.easeIn" },
+          { angle: "+=60", duration: 260, ease: "Sine.easeOut" },
+        ],
       });
 
       return () => {
         glowTween.remove();
-        // `trailTween` es un TweenChain, no un Tween — su `.remove(tween)`
-        // es OTRO método (saca UN tramo de la cadena, recibe el tramo como
-        // argumento) y habría roto en tiempo de ejecución al llamarlo sin
-        // argumentos. `.destroy()` sí es el "parar y limpiar todo" que hace
-        // falta acá (mismo efecto práctico que `.remove()` en un Tween normal).
-        trailTween.destroy();
+        trailTween.destroy(); // TweenChain: destroy() para y limpia toda la cadena
         glow.destroy();
         trail.destroy();
       };
@@ -558,7 +592,7 @@ export class Reel {
       .setTint(color)
       .setDisplaySize(glowSize, glowSize)
       .setAlpha(0.55);
-    cell.container.add(glow); // encima del marco/símbolo: destello dorado visible (ADD)
+    cell.container.add(glow);
     const scaleTween = this.scene.tweens.add({
       targets: cell.container,
       scale: 1.12,
@@ -583,7 +617,7 @@ export class Reel {
     };
   }
 
-  // Pulso único y sutil (sin glow) para la animación de reposo (idle).
+  /** Pulso único y sutil (sin glow) para la animación de reposo. */
   idlePulse() {
     const row = Phaser.Math.Between(0, this.rows - 1);
     const cell = this.cells[row + 1];
@@ -597,12 +631,15 @@ export class Reel {
     });
   }
 
-  // Usado SOLO por el HUD móvil (Fase 5) para atenuar los símbolos que NO
-  // ganaron mientras se muestra una victoria. Genérico e inofensivo para
-  // escritorio: simplemente nunca se llama desde ahí.
+  /** Atenúa una celda (símbolos que NO ganaron mientras se muestra un premio). */
   setCellAlpha(row: number, alpha: number) {
     const cell = this.cells[row + 1];
     if (cell) cell.container.setAlpha(alpha);
+  }
+
+  /** Contenedor de la celda visible `row` (para animar el símbolo en sí). */
+  cellContainer(row: number): Phaser.GameObjects.Container | undefined {
+    return this.cells[row + 1]?.container;
   }
 
   cellCenter(row: number): { x: number; y: number } {
@@ -610,5 +647,9 @@ export class Reel {
       x: this.container.x + this.size / 2,
       y: this.container.y + row * this.cellH + this.cellH / 2,
     };
+  }
+
+  get column(): number {
+    return this.colIndex;
   }
 }

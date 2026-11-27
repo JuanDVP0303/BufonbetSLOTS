@@ -2,6 +2,8 @@ import Phaser from "phaser";
 import { SYMBOLS, PAYLINES, WIN_TIERS, TEX } from "../constants";
 import type { WinTier } from "../constants";
 import { Reel } from "../Reel";
+import { bakeMotionBlur } from "../fx/motionBlur";
+import { REEL_TUNING, type ReelTuning } from "../fx/reelTuning";
 import { sfx } from "../sfx";
 import type { SpinResponse } from "../../api/spinApi";
 import type { RuntimeConfig } from "../config";
@@ -48,6 +50,9 @@ export class SlotScene extends Phaser.Scene {
   private runtime!: RuntimeConfig;
   private reels: Reel[] = [];
   private busy = false;
+  // Slam stop: segunda pulsación durante el giro, y objetivos del giro en curso.
+  private slamRequested = false;
+  private spinTargets: (string[] | undefined)[] = [];
 
   // Tamaño del lienzo y geometría calculada del layout.
   private W = 540;
@@ -361,7 +366,10 @@ export class SlotScene extends Phaser.Scene {
     // Tras un restart (resize/rotación) en mitad de una ronda gratis, la apuesta sigue bloqueada.
     this.applyBetLock();
 
-    this.input.keyboard?.on("keydown-SPACE", () => {
+    this.input.keyboard?.on("keydown-SPACE", (e: KeyboardEvent) => {
+      // Mantener ESPACIO (turbo por pulsación larga) no debe hacer slam stop en
+      // cada repetición automática del teclado.
+      if (e.repeat && this.busy) return;
       this.hud?.pressSpin();
       this.onSpin();
     });
@@ -1202,6 +1210,12 @@ export class SlotScene extends Phaser.Scene {
   private buildReels() {
     this.reels = [];
     const pool = this.symbolPool();
+    // Desenfoque de movimiento horneado una vez por símbolo (desde la textura que
+    // dibuja cada diseño: la horneada con sombra en escritorio, la original en móvil).
+    for (const code of pool) {
+      const baked = `sym-${code}${SlotScene.BAKED_SUFFIX}`;
+      bakeMotionBlur(this, !this.isMobile && this.textures.exists(baked) ? baked : `sym-${code}`);
+    }
     // Símbolos "flotantes" (sin cuadro gris) + sombra/brillo en ambos diseños.
     // Horizontal: UNA máscara para todos los carretes y sombras HORNEADAS en
     // textura (sin preFX por sprite) — ver Reel/ReelOptions.
@@ -2311,8 +2325,8 @@ export class SlotScene extends Phaser.Scene {
             ease: "Linear",
           });
     }
-    if (enabled) this.button.setInteractive({ useHandCursor: true });
-    else this.button.disableInteractive();
+    // El botón sigue activo durante el giro: una segunda pulsación es el slam stop.
+    this.button.setInteractive({ useHandCursor: true });
   }
 
   private clearTransient() {
@@ -2351,9 +2365,84 @@ export class SlotScene extends Phaser.Scene {
     return Array.from({ length: this.rows }, () => Phaser.Utils.Array.GetRandom(pool));
   }
 
+  private reelTuning(): ReelTuning {
+    return this.isMobile ? REEL_TUNING.mobile : REEL_TUNING.desktop;
+  }
+
+  /** Segunda pulsación con los carretes girando: paran YA (slam stop). */
+  private requestSlamStop() {
+    if (this.slamRequested) return;
+    this.slamRequested = true;
+    this.reels.forEach((reel, c) => {
+      const target = this.spinTargets[c];
+      if (target) void reel.scheduleStop(target, { delayMs: 0 });
+      reel.slam();
+    });
+  }
+
+  /**
+   * Frena los carretes sobre `matrix` (o símbolos al azar si no hay respuesta válida):
+   * tiempo mínimo de giro, escalonado izquierda→derecha y, si viene un posible
+   * disparo de free spins, los últimos carretes entran en TENSIÓN de uno en uno
+   * (siguen girando con brillo y un riser ascendente, y frenan más despacio).
+   */
+  private async landReels(matrix: string[][] | null, startedAt: number) {
+    const tn = this.reelTuning();
+    const turbo = this.turbo;
+    const slam = this.slamRequested;
+    const minSpin = turbo ? tn.turboMinSpinMs : tn.minSpinMs;
+    const wait = slam ? 0 : Math.max(0, minSpin - (this.time.now - startedAt));
+    const stagger = slam ? 0 : turbo ? tn.turboStaggerMs : tn.staggerMs;
+    const anticipateFrom = matrix && !slam ? this.anticipationBoundary(matrix) : this.cols;
+    this.spinTargets = this.reels.map((_, c) => (matrix ? this.column(matrix, c) : this.randomColumn()));
+
+    let stopRiser: (() => void) | undefined;
+    let stopPanelGlow: (() => void) | undefined;
+    const anticipating = this.cols - anticipateFrom;
+    const startAnticipation = (c: number) => {
+      this.reels[c].setAnticipation(true);
+      if (!stopRiser) {
+        const perReel = (turbo ? tn.turboAnticipationMs : tn.anticipationMs) + tn.decelMs * tn.anticipationDecelMult;
+        stopRiser = sfx.riser(anticipating * perReel);
+        if (this.isMobile) stopPanelGlow = this.startMobileAnticipationFx();
+      }
+    };
+
+    let prev: Promise<void> = Promise.resolve();
+    const landings = this.reels.map((reel, c) => {
+      const target = this.spinTargets[c]!;
+      const landed =
+        c < anticipateFrom
+          ? reel.scheduleStop(target, { delayMs: wait + c * stagger })
+          : prev.then(() =>
+              reel.scheduleStop(target, {
+                delayMs: 0,
+                anticipation: true,
+                onAnticipationStart: () => startAnticipation(c),
+              })
+            );
+      prev = landed.then(() => {
+        reel.setAnticipation(false);
+        sfx.reelStop(c);
+      });
+      return prev;
+    });
+    // Un slam pulsado antes de que llegara la respuesta.
+    if (this.slamRequested) this.reels.forEach((r) => r.slam());
+    await Promise.all(landings);
+    stopRiser?.();
+    stopPanelGlow?.();
+  }
+
   private async onSpin() {
-    if (this.busy || this.winOverlayActive) return;
+    if (this.busy) {
+      if (this.reels.some((r) => r.isSpinning)) this.requestSlamStop();
+      return;
+    }
+    if (this.winOverlayActive) return;
     this.busy = true;
+    this.slamRequested = false;
+    this.spinTargets = [];
     this.idleTimer?.remove(false);
     this.clearTransient();
     this.setButtonEnabled(false);
@@ -2369,6 +2458,7 @@ export class SlotScene extends Phaser.Scene {
     if (this.freeSpinsRemaining <= 0) this.winValue.setText(this.money(0));
     // SOLO MÓVIL (Fase 4, regla 4): el carrete necesita saber si va en turbo
     // ANTES de arrancar (afecta su velocidad crucero). Desktop ignora setTurbo.
+    const startedAt = this.time.now;
     this.reels.forEach((r) => {
       r.setTurbo(this.turbo);
       r.startSpin();
@@ -2382,38 +2472,7 @@ export class SlotScene extends Phaser.Scene {
         resp.matrix.length === this.rows &&
         resp.matrix.every((row) => row.length === this.cols);
 
-      // SOLO MÓVIL (Fase 4, regla 3/4): paradas escalonadas 200–260ms (o casi
-      // simultáneas en turbo), con sus propios tiempos en CONFIG_MOBILE.
-      // Escritorio conserva sus números fijos de siempre.
-      const mobileReel = CONFIG_MOBILE.reel;
-      const stagger = this.isMobile
-        ? this.turbo ? mobileReel.turboStaggerMs : mobileReel.staggerMs
-        : this.turbo ? 55 : 180;
-      const dur = this.isMobile
-        ? this.turbo ? mobileReel.turboStopDurationMs : mobileReel.stopDurationMs
-        : this.turbo ? 260 : 650;
-      const anticipateFrom = validMatrix ? this.anticipationBoundary(resp.matrix) : this.cols;
-      const isAnticipating = anticipateFrom < this.cols;
-      if (isAnticipating) sfx.anticipation();
-      // SOLO MÓVIL (Fase 4, regla 5): brillo alrededor del panel + vibración
-      // leve de cámara mientras dura la anticipación del último rodillo.
-      let stopPanelGlow: (() => void) | undefined;
-      if (isAnticipating && this.isMobile) {
-        stopPanelGlow = this.startMobileAnticipationFx();
-      }
-      await Promise.all(
-        this.reels.map((reel, c) => {
-          const target = validMatrix ? this.column(resp.matrix, c) : this.randomColumn();
-          const anticipating = c >= anticipateFrom;
-          if (anticipating) reel.setAnticipation(true);
-          const extra = anticipating ? 420 : 0;
-          return reel.stop(target, c * stagger, dur + extra).then(() => {
-            reel.setAnticipation(false);
-            sfx.reelStop();
-          });
-        })
-      );
-      stopPanelGlow?.();
+      await this.landReels(validMatrix ? resp.matrix : null, startedAt);
 
       // SOLO MÓVIL: línea legal diminuta con el ID de la última ronda (no toca
       // nada de la lógica de la tirada, solo lee el dato que ya trae `resp`).
@@ -2444,7 +2503,7 @@ export class SlotScene extends Phaser.Scene {
       // Estado de tiradas gratis (viene del servidor). Debe leerse SIEMPRE, gane o no.
       this.updateFreeSpins(resp);
     } catch (err) {
-      await Promise.all(this.reels.map((reel, c) => reel.stop(this.randomColumn(), c * 150)));
+      await this.landReels(null, startedAt);
       // Si React maneja el error (p. ej. modal de saldo insuficiente), no mostramos el
       // mensaje rojo genérico dentro del canvas.
       const handled = this.runtime.onSpinError?.(err) === true;
