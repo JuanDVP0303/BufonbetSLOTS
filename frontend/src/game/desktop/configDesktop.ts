@@ -103,8 +103,11 @@ export const CONFIG_DESKTOP = {
 
   // ---- Rodillos -----------------------------------------------------------
   grid: {
-    widthPct: 0.82, // ancho objetivo de las celdas, fracción de W
-    cellAspectMax: 1.3, // ancho/alto máximo de celda
+    // Los rodillos ocupan casi todo el ancho (mismo margen lateral que la fila de
+    // controles): en pantallas anchas las columnas se ensanchan en vez de dejar
+    // franjas vacías a los lados. El símbolo no se deforma (encaje "contain").
+    widthPct: 0.956, // ancho objetivo de las celdas, fracción de W
+    cellAspectMax: 2.4, // ancho/alto máximo de celda
     cellAspectMin: 1.0, // ancho/alto mínimo (nunca más altas que anchas)
     symbolScale: 1.08, // símbolo = "contain" en la celda × este factor
   },
