@@ -91,6 +91,13 @@ DJANGO_DEBUG=false
 DJANGO_ALLOWED_HOSTS=api.tudominio.com,juegos.tudominio.com
 DATABASE_URL=postgres://usuario:password@localhost:5432/bufonbet
 REDIS_URL=redis://localhost:6379/0
+# Caché compartida para los límites de frecuencia (giros por sesión, login, registro).
+# Con varios workers de Gunicorn es necesaria: sin ella cada worker cuenta por separado.
+CACHE_URL=redis://localhost:6379/1
+# Opcionales (valores por defecto): SPIN_THROTTLE_RATE=5/s, LOGIN_IP_THROTTLE_RATE=20/m,
+# LOGIN_ACCOUNT_THROTTLE_RATE=5/m, REGISTER_IP_THROTTLE_RATE=10/h.
+# Nº de proxies delante de Django (nginx = 1); de ahí sale la IP real del cliente.
+DRF_NUM_PROXIES=1
 
 # URL pública del iframe del juego (dominio del frontend + /embed):
 EMBED_BASE_URL=https://juegos.tudominio.com/embed
@@ -103,6 +110,9 @@ DJANGO_CORS_ALLOWED_ORIGINS=https://casino-del-operador.com
 - `DJANGO_DEBUG` **debe** ir en `false`.
 - Genera un `SECRET_KEY` nuevo: `python -c "import secrets; print(secrets.token_urlsafe(64))"`.
 - Cada operador nuevo que incruste el iframe → añade su dominio a `DJANGO_CORS_ALLOWED_ORIGINS`.
+- `python manage.py check --deploy` avisa (`common.W001`) si la caché es de memoria local.
+- Si Redis cae, los límites de frecuencia dejan pasar las peticiones y lo registran en el log
+  (no se bloquea el juego); los giros siguen protegidos por los bloqueos de la base de datos.
 
 ## 6. Nginx (reverse proxy + estáticos + iframe)
 

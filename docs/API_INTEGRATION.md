@@ -346,6 +346,7 @@ Los errores devuelven un JSON con `detail`:
 | 402 | Saldo insuficiente (`"code": "insufficient_funds"`). No se registra el tiro. |
 | 403 | No autorizado (juego no asignado, sesión de otro operador). |
 | 404 | Recurso no encontrado. |
+| 429 | Demasiados giros seguidos sobre la misma sesión (por defecto, más de 5 por segundo). Reintenta tras `Retry-After` segundos; el tiro no se registra ni se cobra. |
 | 502 | La billetera del operador (seamless) no respondió o respondió con error. |
 
 ---

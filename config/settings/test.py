@@ -19,6 +19,9 @@ from .base import *  # noqa: E402,F401,F403
 SECRET_KEY = "test-only-signing-key-not-a-secret-0123456789abcdef"
 DEBUG = False
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+# Sin límites por defecto: los tests que los prueban los activan con override_settings.
+SLOT_THROTTLE_RATES = {"spin": None, "login_ip": None, "login_account": None, "register_ip": None}
 
 _PG_HOST = os.environ.get("SLOT_TEST_PG_HOST")
 if _PG_HOST:

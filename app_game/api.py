@@ -28,6 +28,7 @@ from app_wallet_integration.wallet import resolve_wallet_secret
 from app_wallet_integration.wallet import InsufficientWalletFunds, WalletError
 from common.models import Currency
 from common.pagination import paginate
+from common.throttles import SpinSessionThrottle
 
 from .geo import resolve_currency
 from .models import BackgroundType, FreeRoundGrant, Game, GameSession, OperatorGame, Spin, Symbol
@@ -97,6 +98,7 @@ class SpinView(APIView):
     """
 
     permission_classes = [HasOperatorApiKey]
+    throttle_classes = [SpinSessionThrottle]
 
     def post(self, request):
         req = SpinRequestSerializer(data=request.data)
@@ -473,6 +475,7 @@ class EmbedSpinView(APIView):
 
     authentication_classes = []
     permission_classes = [HasSessionToken]
+    throttle_classes = [SpinSessionThrottle]
 
     def post(self, request):
         ser = EmbedSpinSerializer(data=request.data)
@@ -601,6 +604,7 @@ class PlaySpinView(APIView):
     """
 
     permission_classes = [IsAuthenticated]
+    throttle_classes = [SpinSessionThrottle]
 
     def post(self, request):
         req = PlaySpinSerializer(data=request.data)

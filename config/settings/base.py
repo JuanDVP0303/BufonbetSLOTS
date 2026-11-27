@@ -133,7 +133,23 @@ REST_FRAMEWORK = {
     ),
     "DEFAULT_THROTTLE_CLASSES": (),
     "DEFAULT_THROTTLE_RATES": {},
+    # Proxies de confianza delante de Django (nginx = 1). La IP del cliente para los
+    # límites por IP se toma de X-Forwarded-For contando desde el final.
+    "NUM_PROXIES": env.int("DRF_NUM_PROXIES", default=1),
 }
+
+# Límites de frecuencia (common/throttles.py). None desactiva un límite.
+SLOT_THROTTLE_RATES = {
+    "spin": env.str("SPIN_THROTTLE_RATE", default="5/s"),          # por sesión de juego
+    "login_ip": env.str("LOGIN_IP_THROTTLE_RATE", default="20/m"),
+    "login_account": env.str("LOGIN_ACCOUNT_THROTTLE_RATE", default="5/m"),
+    "register_ip": env.str("REGISTER_IP_THROTTLE_RATE", default="10/h"),
+}
+
+# Caché compartida: los límites de frecuencia cuentan aquí. En producción con varios
+# workers usa Redis (CACHE_URL=redis://host:6379/1); con la de memoria, cada proceso
+# cuenta por separado.
+CACHES = {"default": env.cache("CACHE_URL", default="locmemcache://")}
 
 SIMPLE_JWT = {
     # Demo: token de acceso de larga duración para no lidiar con refresh todavía.
