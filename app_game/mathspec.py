@@ -25,7 +25,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from app_rtp.models import RTPChangeAudit, RTPConfiguration
-from app_rtp.services import get_active_rtp_config
+from app_rtp.services import RTPConfigError, get_active_rtp_config
 
 from .engine import FreeSpinsSpec, JackpotSpec, SlotEngine
 from .models import (
@@ -162,6 +162,17 @@ def active_spec(game, operator=None):
     rtp_config = get_active_rtp_config(game=game, operator=operator)
     snap = snapshot_for(game, rtp_config.math_version)
     return snap.spec if snap is not None else live_spec(game, rtp_config.math_version)
+
+
+def display_spec(game, operator=None):
+    """
+    Matemática para ENSEÑAR al jugador (paytable, líneas, rejilla): la que se juega. None
+    si el juego no tiene configuración jugable; entonces se muestran las tablas en vivo.
+    """
+    try:
+        return active_spec(game, operator=operator)
+    except (RTPConfigError, ValidationError):
+        return None
 
 
 def _is_played(game, math_version):

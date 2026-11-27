@@ -31,6 +31,7 @@ from common.pagination import paginate
 from common.throttles import SpinSessionThrottle
 
 from .geo import resolve_currency
+from .mathspec import display_spec
 from .models import BackgroundType, FreeRoundGrant, Game, GameSession, OperatorGame, Spin, Symbol
 from .serializers import (
     ApiKeyCreateSerializer,
@@ -79,6 +80,14 @@ GAME_IMAGE_FIELDS = {
     "loading_image", "info_button", "reel_effect", "grid_frame", "home_button",
 }
 GAME_FILE_FIELDS = {"music_track", "background_video"}
+
+
+def _math_view(game, operator=None):
+    """Rejilla, modo y spec de la matemática que se JUEGA (S14), para las respuestas."""
+    spec = display_spec(game, operator=operator)
+    if spec is None:
+        return None, {"cols": game.grid_cols, "rows": game.grid_rows}, game.win_mode
+    return spec, dict(spec["grid"]), spec["win_mode"]
 
 
 class SpinView(APIView):
@@ -178,6 +187,7 @@ class ProviderLaunchView(APIView):
             "levels": profile.bet_levels if profile else [],
         }
         cur = Currency.objects.filter(code=currency).first()
+        spec, grid, win_mode = _math_view(game, operator=request.operator)
         token = make_session_token(session)
         # Base del embed: si es ruta relativa (p. ej. "/embed"), se resuelve contra el
         # host:puerto de esta petición → el iframe sale del mismo origen donde vive la app
@@ -195,8 +205,8 @@ class ProviderLaunchView(APIView):
                 # necesita construir nada, solo ponerla en un iframe.
                 "embed_url": f"{embed_base}?t={token}",
                 "game": game.slug,
-                "grid": {"cols": game.grid_cols, "rows": game.grid_rows},
-                "win_mode": game.win_mode,
+                "grid": grid,
+                "win_mode": win_mode,
                 "currency": currency,
                 "currency_detail": {
                     "code": currency,
@@ -205,8 +215,8 @@ class ProviderLaunchView(APIView):
                 },
                 "bet": bet,
                 "balance": session.player_session.demo_balance,
-                "theme": build_theme(game),
-                "paytable": build_paytable(game),
+                "theme": build_theme(game, spec),
+                "paytable": build_paytable(game, spec),
             }
         )
 
@@ -448,10 +458,11 @@ class EmbedStateView(APIView):
         game = session.game
         currency = session.currency
         cur = Currency.objects.filter(code=currency).first()
+        spec, grid, win_mode = _math_view(game, operator=session.player_session.operator)
         return Response({
             "game": game.slug,
-            "grid": {"cols": game.grid_cols, "rows": game.grid_rows},
-            "win_mode": game.win_mode,
+            "grid": grid,
+            "win_mode": win_mode,
             "currency": currency,
             "currency_detail": {
                 "code": currency,
@@ -460,8 +471,8 @@ class EmbedStateView(APIView):
             },
             "bet": _bet_config(game, currency),
             "balance": session.player_session.demo_balance,
-            "theme": build_theme(game),
-            "paytable": build_paytable(game),
+            "theme": build_theme(game, spec),
+            "paytable": build_paytable(game, spec),
         })
 
 
@@ -574,12 +585,13 @@ class LaunchView(APIView):
             "levels": profile.bet_levels if profile else [],
         }
         cur = Currency.objects.filter(code=currency).first()
+        spec, grid, win_mode = _math_view(game)
         return Response(
             {
                 "game_session": session.id,
                 "game": game.slug,
-                "grid": {"cols": game.grid_cols, "rows": game.grid_rows},
-                "win_mode": game.win_mode,
+                "grid": grid,
+                "win_mode": win_mode,
                 "balance": wallet.balance,
                 "currency": currency,
                 "currency_source": source,
@@ -589,8 +601,8 @@ class LaunchView(APIView):
                     "symbol": cur.symbol if cur else "$",
                 },
                 "bet": bet,
-                "theme": build_theme(game),
-                "paytable": build_paytable(game),
+                "theme": build_theme(game, spec),
+                "paytable": build_paytable(game, spec),
             }
         )
 

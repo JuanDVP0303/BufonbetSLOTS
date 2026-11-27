@@ -32,7 +32,14 @@ from app_wallet_integration.wallet import (
 from django.db.models import F, Q
 
 from .engine import default_paylines, simulate_rtp
-from .mathspec import active_spec, editable_rtp_config, engine_from_spec, frozen_spec, live_spec
+from .mathspec import (
+    active_spec,
+    display_spec,
+    editable_rtp_config,
+    engine_from_spec,
+    frozen_spec,
+    live_spec,
+)
 from .models import (
     FreeRoundGrant,
     FreeRoundStatus,
@@ -880,14 +887,22 @@ def simulate_game_rtp(game, spins, bet_amount=None):
     return res
 
 
-def build_theme(game):
-    """Tema que el cliente usa para renderizar. `image_url` nulo => placeholder."""
+def build_theme(game, spec=None, *, operator=None):
+    """
+    Tema que el cliente usa para renderizar. `image_url` nulo => placeholder. Lo que es
+    matemática (modo, líneas, wilds/scatters) sale de la versión que se JUEGA (S14).
+    """
+    if spec is None:
+        spec = display_spec(game, operator=operator)
+    wilds = set(spec["wilds"]) if spec else None
+    scatters = set(spec["scatters"]) if spec else None
+    win_mode = spec["win_mode"] if spec else game.win_mode
     symbols = [
         {
             "code": s.code,
             "label": s.name or s.code,
-            "is_wild": s.is_wild,
-            "is_scatter": s.is_scatter,
+            "is_wild": (s.code in wilds) if spec else s.is_wild,
+            "is_scatter": (s.code in scatters) if spec else s.is_scatter,
             "image_url": s.image.url if s.image else None,
         }
         for s in game.symbols.all()
@@ -897,11 +912,12 @@ def build_theme(game):
 
     # Líneas de pago (solo LINES): el cliente las necesita para resaltar la
     # combinación ganadora en cualquier grid/patrón, no solo en el 3x3 clásico.
-    paylines = (
-        [pl.pattern for pl in game.paylines.order_by("index")]
-        if game.win_mode == WinMode.LINES
-        else []
-    )
+    if win_mode != WinMode.LINES:
+        paylines = []
+    elif spec:
+        paylines = spec["paylines"]
+    else:
+        paylines = [pl.pattern for pl in game.paylines.order_by("index")]
 
     return {
         "title": game.title or game.name,
@@ -909,7 +925,7 @@ def build_theme(game):
         "accent_color": game.accent_color,
         "background_type": game.background_type,
         "background_gradient": game.background_gradient,
-        "win_mode": game.win_mode,
+        "win_mode": win_mode,
         "paylines": paylines,
         "symbols": symbols,
         "assets": {
@@ -941,16 +957,25 @@ def build_theme(game):
     }
 
 
-def build_paytable(game):
+def build_paytable(game, spec=None, *, operator=None):
     """
     Tabla de pagos del juego para mostrar al jugador (botón '?'). Por juego, así
-    cada casino puede tener sus propias combinaciones en el futuro.
+    cada casino puede tener sus propias combinaciones en el futuro. Los pagos salen de
+    la versión que se JUEGA (S14), no de una edición en vivo sin publicar.
     """
+    if spec is None:
+        spec = display_spec(game, operator=operator)
     payouts: dict = {}
-    for p in game.payouts.select_related("symbol").order_by("count"):
-        payouts.setdefault(p.symbol.code, []).append(
-            {"count": p.count, "multiplier": str(p.multiplier)}
-        )
+    if spec:
+        entries = sorted(spec["paytable"], key=lambda e: e[1])
+    else:
+        entries = [
+            (p.symbol.code, p.count, str(p.multiplier))
+            for p in game.payouts.select_related("symbol").order_by("count")
+        ]
+    for code, count, multiplier in entries:
+        payouts.setdefault(code, []).append({"count": count, "multiplier": multiplier})
+    wilds = set(spec["wilds"]) if spec else None
 
     rows = []
     for s in game.symbols.all():
@@ -960,7 +985,7 @@ def build_paytable(game):
             {
                 "code": s.code,
                 "label": s.name or s.code,
-                "is_wild": s.is_wild,
+                "is_wild": (s.code in wilds) if spec else s.is_wild,
                 "image_url": s.image.url if s.image else None,
                 "payouts": ps,
                 "_max": max_mult,
@@ -970,9 +995,14 @@ def build_paytable(game):
     for r in rows:
         r.pop("_max")
 
-    ways = game.grid_rows ** game.grid_cols
+    if spec:
+        win_mode, n_lines = spec["win_mode"], len(spec["paylines"])
+        ways = spec["grid"]["rows"] ** spec["grid"]["cols"]
+    else:
+        win_mode, n_lines = game.win_mode, game.paylines.count()
+        ways = game.grid_rows ** game.grid_cols
     return {
-        "win_mode": game.win_mode,
-        "lines": game.paylines.count() if game.win_mode == "LINES" else ways,
+        "win_mode": win_mode,
+        "lines": n_lines if win_mode == "LINES" else ways,
         "symbols": rows,
     }
