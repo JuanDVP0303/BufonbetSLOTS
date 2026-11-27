@@ -6,8 +6,10 @@ y de operador, monedas, tasas FX y la config de RTP.
 
 Seguro por defecto:
   python manage.py reset_test_data                # DRY-RUN: muestra qué borraría, no borra
-  python manage.py reset_test_data --yes          # ejecuta (CONSERVA el log de auditoría)
-  python manage.py reset_test_data --yes --wipe-audit   # además vacía el log de auditoría
+  python manage.py reset_test_data --yes          # ejecuta
+
+El log de AUDITORÍA no se borra nunca (historial de jugadas exigido por el regulador;
+en PostgreSQL además lo impide un trigger). La cadena sigue verificando tras el reinicio.
 
 El borrado va en orden hijo -> padre para respetar los on_delete=PROTECT.
 """
@@ -37,15 +39,10 @@ class Command(BaseCommand):
             "--yes", action="store_true",
             help="Ejecuta de verdad. Sin esto solo muestra qué se borraría (dry-run).",
         )
-        parser.add_argument(
-            "--wipe-audit", action="store_true",
-            help="También vacía el log INMUTABLE de auditoría (arranca la cadena de cero).",
-        )
 
     def handle(self, *args, **opts):
         User = get_user_model()
         run = opts["yes"]
-        wipe_audit = opts["wipe_audit"]
 
         # Jugadores de PRUEBA: rol PLAYER y NUNCA admin (superuser/staff) ni cuenta de
         # operador (rol OPERATOR). Así se conservan admins y accesos de operador.
@@ -65,8 +62,6 @@ class Command(BaseCommand):
             ("Billeteras internas", PlayerWallet.objects.all()),
             ("Jugadores de prueba (usuarios)", test_players),
         ]
-        if wipe_audit:
-            plan.append(("Log de AUDITORÍA (inmutable)", SpinAuditLog.objects.all()))
 
         header = (
             "DRY-RUN — no se borra nada. Añade --yes para ejecutar."
@@ -87,8 +82,7 @@ class Command(BaseCommand):
             f"{User.objects.filter(profile__role=Role.OPERATOR).count()} cuenta(s) de operador, "
             f"monedas/FX/RTP"
         )
-        if not wipe_audit:
-            keep += f", y {SpinAuditLog.objects.count()} filas de auditoría"
+        keep += f", y {SpinAuditLog.objects.count()} filas de auditoría"
         self.stdout.write(self.style.SUCCESS(keep))
 
         if not run:
@@ -99,8 +93,4 @@ class Command(BaseCommand):
             for _label, qs in plan:
                 qs.delete()
 
-        self.stdout.write(self.style.SUCCESS("✓ Listo. Datos de prueba reiniciados."))
-        if not wipe_audit:
-            self.stdout.write(
-                "Nota: la auditoría se conservó. Para vaciarla también: --wipe-audit."
-            )
+        self.stdout.write(self.style.SUCCESS("✓ Listo. Datos de prueba reiniciados (auditoría conservada)."))

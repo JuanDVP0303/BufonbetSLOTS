@@ -103,14 +103,14 @@ class Command(BaseCommand):
     def _build_math(self):
         """(Re)crea la matemática desde cero: borra el juego si ya existía (idempotente
         de verdad, no un update parcial) y lo reconstruye con create_configurable_game.
-        Mismo orden que delete_game (sin --force): si ya tiene giros reales, para en
-        vez de borrar auditoría — este comando es solo para (re)sembrar el demo."""
+        Mismo criterio que delete_game: si ya tiene giros reales no se borra (su
+        auditoría se conserva) — este comando es solo para (re)sembrar el demo."""
         existing = Game.objects.filter(slug=SLUG).first()
         if existing is not None:
             if existing.spins.exists():
                 self.stderr.write(
-                    f"  '{SLUG}' ya tiene giros registrados: no se borra su auditoría. "
-                    f"Usa `manage.py delete_game {SLUG} --force` primero si quieres resembrarlo."
+                    f"  '{SLUG}' ya tiene giros registrados: no se borra (su auditoría se "
+                    f"conserva). Un casino con giros no se puede resembrar con el mismo slug."
                 )
             else:
                 GameSession.objects.filter(game=existing).delete()
