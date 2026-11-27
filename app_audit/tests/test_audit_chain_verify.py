@@ -2,13 +2,32 @@
 S8: la cadena de auditoría se verifica de punta a punta: detecta contenido alterado y
 registros borrados en medio de la cadena.
 """
+from contextlib import contextmanager
+
 import pytest
 from django.core.management import CommandError, call_command
+from django.db import connection
 
 from app_audit.chain import verify_audit_chain
 from app_audit.models import SpinAuditLog
 
 from .test_audit_chain_concurrency import _record
+
+
+@contextmanager
+def tampering():
+    """Simula a alguien con privilegios de dueño de la tabla que desactiva el trigger de
+    inmutabilidad (PostgreSQL) para alterar la auditoría: la verificación debe cazarlo."""
+    if connection.vendor != "postgresql":
+        yield
+        return
+    with connection.cursor() as cur:
+        cur.execute("ALTER TABLE audit_spin_log DISABLE TRIGGER audit_spin_log_immutable")
+    try:
+        yield
+    finally:
+        with connection.cursor() as cur:
+            cur.execute("ALTER TABLE audit_spin_log ENABLE TRIGGER audit_spin_log_immutable")
 
 
 @pytest.mark.django_db
@@ -26,7 +45,8 @@ def test_verify_accepts_an_intact_chain():
 @pytest.mark.django_db
 def test_verify_detects_altered_content():
     _a, b, _c = (_record() for _ in range(3))
-    SpinAuditLog.objects.filter(pk=b.pk).update(win_amount=999_999)  # salta save()
+    with tampering():
+        SpinAuditLog.objects.filter(pk=b.pk).update(win_amount=999_999)  # salta save()
 
     report = verify_audit_chain()
 
@@ -37,7 +57,8 @@ def test_verify_detects_altered_content():
 @pytest.mark.django_db
 def test_verify_detects_a_deleted_record_in_the_middle():
     _a, b, c = (_record() for _ in range(3))
-    SpinAuditLog.objects.filter(pk=b.pk).delete()  # QuerySet.delete salta el modelo
+    with tampering():
+        SpinAuditLog.objects.filter(pk=b.pk).delete()  # QuerySet.delete salta el modelo
 
     report = verify_audit_chain()
 
@@ -48,7 +69,8 @@ def test_verify_detects_a_deleted_record_in_the_middle():
 def test_verify_command_fails_on_a_broken_chain():
     a = _record()
     _record()
-    SpinAuditLog.objects.filter(pk=a.pk).update(currency="EUR")
+    with tampering():
+        SpinAuditLog.objects.filter(pk=a.pk).update(currency="EUR")
 
     with pytest.raises(CommandError, match="Cadena de auditoría rota"):
         call_command("verify_audit_chain")

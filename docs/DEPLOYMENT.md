@@ -178,6 +178,11 @@ de cada casino (o pídeme la acción de management para recalibrarlos en lote).
 - [ ] `DJANGO_CORS_ALLOWED_ORIGINS` solo con dominios de operadores reales.
 - [ ] Backups automáticos de PostgreSQL (la auditoría de giros es inmutable y encadenada
       por hash: no la toques; respáldala).
+- [ ] La tabla `audit_spin_log` es append-only: un trigger de PostgreSQL (migración
+      `app_audit.0003`) rechaza UPDATE y DELETE. Ciérrala también con permisos: la app debe
+      conectar con un rol que **no** sea dueño de las tablas y sin `TRUNCATE` sobre ella
+      (`REVOKE UPDATE, DELETE, TRUNCATE ON audit_spin_log FROM <rol_app>;`). Las migraciones,
+      con el rol dueño.
 - [ ] Verificación periódica de la auditoría (p. ej. cron diario):
       `python manage.py verify_audit_chain`. Sale con error si un registro fue alterado o
       falta en medio. Guarda **fuera del servidor** el hash de cabeza que imprime: es lo
