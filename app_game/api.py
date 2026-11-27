@@ -119,6 +119,13 @@ class SpinView(APIView):
                 bet_amount=data["bet_amount"],
                 idempotency_key=data["idempotency_key"],
             )
+        except InsufficientWalletFunds:
+            return Response(
+                {"detail": "Saldo insuficiente.", "code": "insufficient_funds"},
+                status=status.HTTP_402_PAYMENT_REQUIRED,
+            )
+        except WalletError as exc:
+            return Response({"detail": f"Billetera del operador: {exc}"}, status=status.HTTP_502_BAD_GATEWAY)
         except (ValidationError, RTPConfigError) as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 

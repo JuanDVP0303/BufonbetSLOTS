@@ -341,10 +341,12 @@ Los errores devuelven un JSON con `detail`:
 
 | Código | Significado |
 |---|---|
-| 400 | Petición inválida (moneda no soportada, saldo insuficiente, parámetros). |
+| 400 | Petición inválida (moneda no soportada, apuesta fuera de rango o de niveles, parámetros). |
 | 401 | No autenticado (API key o session token ausente/ inválido). |
+| 402 | Saldo insuficiente (`"code": "insufficient_funds"`). No se registra el tiro. |
 | 403 | No autorizado (juego no asignado, sesión de otro operador). |
 | 404 | Recurso no encontrado. |
+| 502 | La billetera del operador (seamless) no respondió o respondió con error. |
 
 ---
 
@@ -425,7 +427,7 @@ POST {wallet_base_url}/slotforge/wallet/rollback/   # revierte un débito si alg
 
 - **Respuesta OK (200):** `{ "balance": <saldo nuevo en unidades menores>, "external_reference": "<tu_id>" }`
 - **Saldo insuficiente:** responde **HTTP 402** (o un body con `"insufficient_funds"`);
-  nosotros rechazamos el tiro con 400 y no calculamos nada.
+  nosotros rechazamos el tiro con 402 (`insufficient_funds`) y no calculamos nada.
 
 ### Reglas
 
