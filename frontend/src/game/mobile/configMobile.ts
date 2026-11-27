@@ -86,34 +86,9 @@ export const CONFIG_MOBILE = {
     overlays: 100, // oscurecido de Big Win, modales, aviso de "gira tu teléfono"
   },
 
-  // Fase 4 — animación de rodillos. TODOS los tiempos/velocidades del giro
-  // móvil viven acá; no cambian el resultado del RNG, solo cómo se anima
-  // hasta llegar a él. Escritorio no lee nada de este bloque (sigue con sus
-  // propios números fijos en SlotScene/Reel).
+  // Efectos de la anticipación en móvil (brillo del panel y vibración de cámara). La
+  // física del giro (velocidades, frenado, escalonado) vive en fx/reelTuning.ts.
   reel: {
-    // Arranque: tirón corto hacia atrás (opcional, factor negativo breve) y
-    // luego aceleración suave hasta la velocidad crucero.
-    pullBackMs: 90,
-    accelMs: 220,
-    cruiseSpeed: 30, // símbolos/seg a velocidad normal (desktop usa 26, fijo)
-    // Frenado normal: escalonado de izquierda a derecha + rebote al aterrizar.
-    staggerMs: 230, // 200–260 pedido
-    stopDurationMs: 650,
-    landBounceMs: 160,
-    overshoot: 0.3, // "peso" del carrete al pasarse un poco del objetivo
-    // Turbo: casi simultáneo, más rápido, sin rebote exagerado.
-    turboCruiseSpeedMult: 1.6,
-    turboStaggerMs: 60,
-    turboStopDurationMs: 260,
-    turboOvershoot: 0.1,
-    turboSquashY: 0.97, // 1 = sin squash; desktop usa 0.92 siempre (más marcado)
-    // Motion blur "falso" (sin asset de símbolo desenfocado todavía): se
-    // estira el símbolo en Y y se le baja el alpha mientras gira.
-    blurScaleY: 1.12,
-    blurAlpha: 0.9,
-    // Anticipación (scatters/FREESPIN a punto de completar la condición): el
-    // último rodillo gira más lento + brillo alrededor del panel + cámara.
-    anticipationSpeedMult: 0.45,
     anticipationGlowAlpha: 0.85,
     anticipationShakeMs: 220,
     anticipationShakeIntensity: 0.0035,
@@ -181,8 +156,11 @@ export const CONFIG_MOBILE = {
  */
 export function isMobileDeviceClass(): boolean {
   if (typeof window === "undefined") return false;
+  // Solo en desarrollo: `?touch=1` simula un dispositivo táctil para probar el
+  // diseño móvil desde el navegador del ordenador (en producción no existe).
+  const devTouch = import.meta.env.DEV && new URLSearchParams(window.location.search).has("touch");
   const hasTouch =
-    "ontouchstart" in window || (navigator.maxTouchPoints ?? 0) > 0;
+    devTouch || "ontouchstart" in window || (navigator.maxTouchPoints ?? 0) > 0;
   const minSide = Math.min(window.innerWidth, window.innerHeight);
   return hasTouch && minSide <= 820;
 }
