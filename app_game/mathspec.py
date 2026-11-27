@@ -17,6 +17,7 @@ Ciclo de vida de una versión:
 import hashlib
 import json
 import re
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
@@ -222,3 +223,60 @@ def editable_rtp_config(game, *, reason, changed_by=None):
         reason=reason,
     )
     return new
+
+
+# --------------------------------------------------------------------------- #
+# Reproducción de tiradas
+# --------------------------------------------------------------------------- #
+class _StopsRng:
+    """Devuelve las paradas registradas; el sorteo del jackpot nunca dispara."""
+
+    def __init__(self, stops):
+        self._stops = list(stops)
+
+    def randrange(self, *_args, **_kwargs):
+        return self._stops.pop(0)
+
+    def random(self):
+        return 1.0  # random() < p es siempre falso: el jackpot se compara aparte
+
+
+@dataclass
+class ReplayResult:
+    math_version: str
+    sha256: str = ""
+    differences: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self):
+        return not self.differences
+
+
+def replay_spin(spin):
+    """
+    Reproduce una tirada con la foto de SU versión y las paradas registradas, y la compara
+    con lo guardado: matriz, premios de línea/ways (antes del multiplicador de ronda) y
+    disparo de tiradas gratis. El jackpot depende de otro sorteo y no se reproduce.
+    """
+    result = ReplayResult(math_version=spin.math_version)
+    snap = snapshot_for(spin.game, spin.math_version)
+    if snap is None:
+        result.differences.append(
+            f"No hay foto congelada de la versión '{spin.math_version}' (tirada anterior al versionado)."
+        )
+        return result
+    result.sha256 = snap.sha256
+    outcome = engine_from_spec(snap.spec, rng=_StopsRng(json.loads(spin.rng_seed))).spin(spin.bet_amount)
+
+    if outcome.matrix != spin.matrix_result:
+        result.differences.append(f"matriz: reproducida {outcome.matrix} != guardada {spin.matrix_result}")
+    stored_wins = [w for w in spin.winning_lines if "type" not in w]
+    replayed_wins = [w for w in outcome.winning_lines_json() if "type" not in w]
+    if replayed_wins != stored_wins:
+        result.differences.append(f"premios: reproducidos {replayed_wins} != guardados {stored_wins}")
+    stored_fs = any(w.get("type") == "FREE_SPINS" for w in spin.winning_lines)
+    if outcome.free_spins_triggered != stored_fs:
+        result.differences.append(
+            f"tiradas gratis: reproducido {outcome.free_spins_triggered} != guardado {stored_fs}"
+        )
+    return result
