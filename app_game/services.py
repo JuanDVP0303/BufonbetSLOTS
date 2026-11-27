@@ -33,6 +33,7 @@ from app_wallet_integration.wallet import (
 from django.db.models import F, Q
 
 from .engine import default_paylines, simulate_rtp
+from . import settlement
 from .mathspec import (
     active_spec,
     display_spec,
@@ -238,47 +239,6 @@ def _validate_bet(game, currency, bet_amount):
         )
 
 
-def _settle_wallet(*, wallet, operator, player_session, tx_type, amount, idempotency_key, spin=None):
-    """Crea (idempotente) una WalletTransaction y llama a la billetera."""
-    tx, created = WalletTransaction.objects.get_or_create(
-        operator=operator,
-        idempotency_key=idempotency_key,
-        defaults=dict(
-            player_session=player_session,
-            spin=spin,
-            type=tx_type,
-            amount=amount,
-            currency=player_session.currency,
-            status=TransactionStatus.PENDING,
-        ),
-    )
-    if not created and tx.status == TransactionStatus.CONFIRMED:
-        return tx  # reintento: ya confirmada, no se duplica
-
-    method = wallet.debit if tx_type == TransactionType.DEBIT else wallet.credit
-    try:
-        resp = method(
-            external_player_id=player_session.external_player_id,
-            amount=amount,
-            currency=player_session.currency,
-            idempotency_key=idempotency_key,
-            reference=str(spin.id) if spin else "",
-        )
-    except WalletError:
-        # Fallo de la billetera del operador (saldo insuficiente, red, 5xx): se marca
-        # la transacción como fallida y se propaga para que el flujo lo maneje.
-        tx.status = TransactionStatus.FAILED
-        tx.save(update_fields=["status", "updated_at"])
-        raise
-    tx.status = TransactionStatus.CONFIRMED
-    tx.external_reference = resp.get("external_reference", "")
-    tx.response_payload = resp
-    if spin is not None and tx.spin_id is None:
-        tx.spin = spin
-    tx.save(update_fields=["status", "external_reference", "response_payload", "spin", "updated_at"])
-    return tx
-
-
 @dataclass(frozen=True)
 class RecordedOutcome:
     """
@@ -385,27 +345,27 @@ def _replayed_result(game_session, prior):
     return prior, outcome, meta
 
 
-@transaction.atomic
-def execute_spin(*, game_session, bet_amount, idempotency_key, rng=None):
-    """
-    Ejecuta un tiro completo dentro de una transacción de BD.
-    Devuelve (Spin, SpinOutcome). `rng` es inyectable para tests deterministas.
-    """
-    game_session = _lock_game_session(game_session)
-    # Reintento con la misma clave: se devuelve la tirada ya registrada (con la sesión
-    # bloqueada, así que dos reintentos simultáneos tampoco giran dos veces).
-    prior = _prior_spin(game_session, idempotency_key)
-    if prior is not None:
-        return _replayed_result(game_session, prior)
-    game = game_session.game
-    player_session = game_session.player_session
-    operator = player_session.operator
-    currency = game_session.currency
+@dataclass
+class _SpinPlan:
+    """Lo decidido ANTES de tirar, con la sesión bloqueada."""
 
+    bet_amount: int
+    win_mult: int
+    in_scatter_round: bool
+    grant: object
+    rtp_config: object
+    engine: object
+
+    @property
+    def is_free(self):
+        return self.in_scatter_round or self.grant is not None
+
+
+def _plan_spin(game_session, bet_amount, rng):
+    game, currency = game_session.game, game_session.currency
     # ¿Tirada dentro de una ronda de tiradas gratis por SCATTER? No se cobra, multiplica
     # y se juega con la apuesta de la tirada que activó la ronda.
     in_scatter_round, win_mult, locked_bet = free_spins_precontext(game_session)
-
     # Si no hay ronda de scatter activa, ¿tiene el jugador tiradas gratis OTORGADAS en
     # este slot? Se consume una: no se cobra, se juega a la apuesta fija de la concesión.
     grant = None
@@ -417,93 +377,141 @@ def execute_spin(*, game_session, bet_amount, idempotency_key, rng=None):
         if grant is not None:
             bet_amount = grant.bet_amount
             win_mult = grant.win_multiplier
-    is_free = in_scatter_round or grant is not None
-
     # La apuesta del CLIENTE solo se valida cuando se cobra; en tiradas gratis se ignora.
-    if not is_free:
+    if not (in_scatter_round or grant is not None):
         _validate_bet(game, currency, bet_amount)
-
-    rtp_config = get_active_rtp_config(game=game, operator=operator)
+    rtp_config = get_active_rtp_config(game=game, operator=game_session.player_session.operator)
     # Se juega SIEMPRE la foto congelada de la versión (S14), no las tablas en vivo.
     engine = engine_from_spec(frozen_spec(game, rtp_config), rng=rng, currency=currency)
+    return _SpinPlan(bet_amount, win_mult, in_scatter_round, grant, rtp_config, engine)
 
-    wallet = get_wallet_client(operator)
 
-    # `wallet_balance`: saldo REAL que devuelve el operador (seamless). None en demo.
-    wallet_balance = None
-
-    # 1) DÉBITO de la apuesta (idempotente). En tiradas gratis NO se cobra.
-    # InsufficientWalletFunds se propaga: no se tira si no hay saldo real.
-    if not is_free:
-        debit_tx = _settle_wallet(
-            wallet=wallet, operator=operator, player_session=player_session,
-            tx_type=TransactionType.DEBIT, amount=bet_amount,
-            idempotency_key=f"{idempotency_key}:debit",
+def _play_and_record(game_session, plan, idempotency_key, debit=None):
+    """
+    Tira y registra, DENTRO de la transacción: tirada, estado de free spins, concesión,
+    enlace del débito, auditoría y el CRÉDITO como obligación PENDING (outbox).
+    """
+    game, currency = game_session.game, game_session.currency
+    player_session = game_session.player_session
+    outcome = plan.engine.spin(plan.bet_amount, win_multiplier=plan.win_mult)
+    # Solo la ronda de SCATTER actualiza feature_state; una ronda otorgada que además
+    # saque scatters SÍ puede arrancar una ronda de scatter (was_free=False).
+    free_spins_remaining = free_spins_postupdate(game_session, plan.engine, outcome, plan.in_scatter_round)
+    if plan.grant is not None:
+        _consume_free_round(plan.grant)
+    spin = Spin.objects.create(
+        game=game, game_session=game_session, rtp_config=plan.rtp_config,
+        math_version=plan.rtp_config.math_version, bet_amount=plan.bet_amount,
+        win_amount=outcome.total_win, currency=currency,
+        lines_played=len(plan.engine.paylines), matrix_result=outcome.matrix,
+        winning_lines=outcome.winning_lines_json(),
+        rng_algorithm="secrets.SystemRandom", rng_seed=json.dumps(outcome.stops),
+        idempotency_key=idempotency_key, status=SpinStatus.SETTLED,
+    )
+    if debit is not None:
+        WalletTransaction.objects.filter(pk=debit.pk).update(spin=spin, updated_at=timezone.now())
+    credit = None
+    if outcome.total_win > 0:
+        credit, _ = settlement.record(
+            operator=player_session.operator, player_session=player_session,
+            tx_type=TransactionType.CREDIT, amount=outcome.total_win,
+            idempotency_key=f"{idempotency_key}:credit", spin=spin,
         )
-        wallet_balance = (debit_tx.response_payload or {}).get("balance", wallet_balance)
-
-    # A partir de aquí YA hubo débito externo: si algo falla, hay que revertirlo.
-    try:
-        # 2) CÁLCULO del resultado (servidor autoritativo)
-        outcome = engine.spin(bet_amount, win_multiplier=win_mult)
-        # Solo la ronda de SCATTER actualiza feature_state; una ronda otorgada que
-        # además saque scatters SÍ puede arrancar una ronda de scatter (was_free=False).
-        free_spins_remaining = free_spins_postupdate(game_session, engine, outcome, in_scatter_round)
-        if grant is not None:
-            _consume_free_round(grant)
-
-        # 3) Persistir el SPIN
-        spin = Spin.objects.create(
-            game=game, game_session=game_session, rtp_config=rtp_config,
-            math_version=rtp_config.math_version, bet_amount=bet_amount,
-            win_amount=outcome.total_win, currency=currency,
-            lines_played=len(engine.paylines), matrix_result=outcome.matrix,
-            winning_lines=outcome.winning_lines_json(),
-            rng_algorithm="secrets.SystemRandom", rng_seed=json.dumps(outcome.stops),
-            idempotency_key=idempotency_key, status=SpinStatus.SETTLED,
-        )
-        WalletTransaction.objects.filter(
-            operator=operator, idempotency_key=f"{idempotency_key}:debit", spin__isnull=True
-        ).update(spin=spin)
-
-        # 4) CRÉDITO del premio (idempotente) solo si hay premio
-        if outcome.total_win > 0:
-            credit_tx = _settle_wallet(
-                wallet=wallet, operator=operator, player_session=player_session,
-                tx_type=TransactionType.CREDIT, amount=outcome.total_win,
-                idempotency_key=f"{idempotency_key}:credit", spin=spin,
-            )
-            wallet_balance = (credit_tx.response_payload or {}).get("balance", wallet_balance)
-    except Exception:
-        # Revierte el débito externo ya realizado (el ROLLBACK de la BD no lo deshace).
-        if not is_free:
-            try:
-                wallet.rollback(
-                    external_player_id=player_session.external_player_id, amount=bet_amount,
-                    currency=currency, idempotency_key=f"{idempotency_key}:rollback",
-                    reference=idempotency_key,
-                )
-            except WalletError:
-                pass  # conciliación posterior si el rollback también falla
-        raise
-
-    # 5) AUDITORÍA inmutable (encadenada por hash en el propio modelo)
     SpinAuditLog.objects.create(
-        spin_id=spin.id, operator_id=operator.id,
+        spin_id=spin.id, operator_id=player_session.operator_id,
         external_player_id=player_session.external_player_id, game_id=game.id,
-        bet_amount=bet_amount, win_amount=outcome.total_win, currency=currency,
+        bet_amount=plan.bet_amount, win_amount=outcome.total_win, currency=currency,
         matrix_result=outcome.matrix, winning_lines=outcome.winning_lines_json(),
-        rtp_applied=rtp_config.target_rtp, rtp_config_id=rtp_config.id,
-        math_version=rtp_config.math_version, rng_algorithm="secrets.SystemRandom",
+        rtp_applied=plan.rtp_config.target_rtp, rtp_config_id=plan.rtp_config.id,
+        math_version=plan.rtp_config.math_version, rng_algorithm="secrets.SystemRandom",
         rng_seed=json.dumps(outcome.stops),
     )
+    return spin, outcome, free_spins_remaining, credit
 
+
+def execute_spin(*, game_session, bet_amount, idempotency_key, rng=None):
+    """
+    Tiro del modo proveedor contra la billetera del operador (demo o seamless).
+    Devuelve (Spin, SpinOutcome, meta). `rng` es inyectable para tests deterministas.
+
+    Sin HTTP dentro de las transacciones y sin perder rastro del dinero (S7):
+      1. [BD] Sesión bloqueada: reintento, contexto de free spins, validación y la
+         intención de DÉBITO registrada (PENDING) antes de llamar a nadie.
+      2. [HTTP] Débito. Sin saldo → FAILED. Fallo ambiguo → se anula y se reembolsa.
+      3. [BD] Tirada, auditoría y CRÉDITO como obligación PENDING, en una transacción.
+         Si algo falla aquí, el débito se anula y se reembolsa.
+      4. [HTTP] Crédito. Si falla, la tirada sigue siendo firme y el cron lo reintenta.
+    Un lock por sesión (settlement.session_spin_lock) serializa las cuatro fases.
+    """
+    with settlement.session_spin_lock(game_session.pk):
+        return _execute_spin_locked(game_session, bet_amount, idempotency_key, rng)
+
+
+def _execute_spin_locked(game_session, bet_amount, idempotency_key, rng):
+    debit = None
+    with transaction.atomic():
+        locked = _lock_game_session(game_session)
+        # Reintento con la misma clave: se devuelve la tirada ya registrada.
+        prior = _prior_spin(locked, idempotency_key)
+        if prior is not None:
+            return _replayed_result(locked, prior)
+        player_session = locked.player_session
+        wallet = get_wallet_client(player_session.operator)
+        plan = _plan_spin(locked, bet_amount, rng)
+        if plan.is_free:
+            spin, outcome, fs_remaining, credit = _play_and_record(locked, plan, idempotency_key)
+        else:
+            debit, created = settlement.record(
+                operator=player_session.operator, player_session=player_session,
+                tx_type=TransactionType.DEBIT, amount=plan.bet_amount,
+                idempotency_key=f"{idempotency_key}:debit",
+            )
+            if not created and debit.status in (TransactionStatus.FAILED, TransactionStatus.ROLLED_BACK):
+                raise ValidationError(
+                    "Esta idempotency_key es de una tirada que falló y se anuló: usa una nueva.",
+                    code="idempotency_failed",
+                )
+
+    if debit is not None:
+        # 2) Débito, fuera de la transacción (su intención ya está guardada).
+        try:
+            settlement.deliver(debit, wallet)
+        except InsufficientWalletFunds:
+            raise
+        except WalletError:
+            settlement.void_and_refund(debit, "Débito ambiguo: la billetera no respondió bien.", wallet)
+            raise
+        if debit.status != TransactionStatus.CONFIRMED:
+            raise WalletError("El débito se anuló mientras se procesaba la tirada.")
+
+        # 3) Tirada y crédito pendiente, en una transacción.
+        try:
+            with transaction.atomic():
+                locked = _lock_game_session(game_session)
+                locked_debit = WalletTransaction.objects.select_for_update().get(pk=debit.pk)
+                if locked_debit.status != TransactionStatus.CONFIRMED or locked_debit.spin_id:
+                    raise WalletError("El débito ya no es válido para esta tirada.")
+                spin, outcome, fs_remaining, credit = _play_and_record(
+                    locked, plan, idempotency_key, debit=locked_debit
+                )
+        except Exception:
+            # Ya se cobró y la tirada no quedó registrada: se anula el débito y se devuelve.
+            settlement.void_and_refund(debit, "La tirada falló tras cobrar la apuesta.", wallet)
+            raise
+
+    # 4) Crédito, fuera de la transacción. Si falla queda PENDING para el cron.
+    if credit is not None:
+        settlement.deliver(credit, wallet)
+
+    confirmed = [t for t in (debit, credit) if t is not None and t.status == TransactionStatus.CONFIRMED]
     meta = {
-        "in_free_spins": is_free,
-        "free_spins_remaining": free_spins_remaining,
-        "free_rounds_remaining": grant.remaining if grant is not None else 0,
-        "bet_amount": bet_amount,  # puede diferir del pedido si fue ronda otorgada
-        "wallet_balance": wallet_balance,  # saldo real del operador (None en demo)
+        "in_free_spins": plan.is_free,
+        "free_spins_remaining": fs_remaining,
+        "free_rounds_remaining": plan.grant.remaining if plan.grant is not None else 0,
+        "bet_amount": plan.bet_amount,  # puede diferir del pedido si fue ronda otorgada
+        # Saldo real del operador tras el último movimiento confirmado (None en demo).
+        "wallet_balance": (confirmed[-1].response_payload or {}).get("balance") if confirmed else None,
+        "credit_pending": credit is not None and credit.status != TransactionStatus.CONFIRMED,
         "replayed": False,
     }
     return spin, outcome, meta

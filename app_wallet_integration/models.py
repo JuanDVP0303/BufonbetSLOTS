@@ -181,6 +181,10 @@ class WalletTransaction(BaseModel):
 
     request_payload = models.JSONField(default=dict)
     response_payload = models.JSONField(default=dict)
+    # Seguimiento de entregas (S7): nº de llamadas a la billetera y último error. Un
+    # crédito o reembolso PENDIENTE lo reintenta process_wallet_outbox (cron).
+    attempts = models.PositiveIntegerField(default=0)
+    last_error = models.TextField(blank=True, default="")
 
     class Meta:
         db_table = "wallet_transaction"

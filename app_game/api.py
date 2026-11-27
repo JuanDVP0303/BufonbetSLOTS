@@ -32,6 +32,7 @@ from common.throttles import SpinSessionThrottle
 
 from .geo import resolve_currency
 from .mathspec import display_spec
+from .settlement import session_spin_lock
 from .models import BackgroundType, FreeRoundGrant, Game, GameSession, OperatorGame, Spin, Symbol
 from .serializers import (
     ApiKeyCreateSerializer,
@@ -247,6 +248,9 @@ def _spin_payload(outcome, currency, meta):
         # True si es un reintento con la misma idempotency_key: se devuelve la tirada ya
         # registrada, sin girar, cobrar ni pagar de nuevo.
         "replayed": meta.get("replayed", False),
+        # True si el premio aún no se pudo acreditar en la billetera del operador: la
+        # tirada es firme y el crédito se reintenta automáticamente (misma clave).
+        "credit_pending": meta.get("credit_pending", False),
     }
 
 
@@ -509,8 +513,9 @@ class EmbedSpinView(APIView):
                 )
                 balance = meta.get("wallet_balance")
             else:
-                # Demo (fun-money): saldo interno; no se cobra en tiradas gratis.
-                with transaction.atomic():
+                # Demo (fun-money): saldo interno; no se cobra en tiradas gratis. El lock de
+                # sesión va ANTES del FOR UPDATE: mismo orden que execute_spin (sin deadlock).
+                with session_spin_lock(session.pk), transaction.atomic():
                     # Orden de bloqueo fijo (GameSession -> PlayerSession), el mismo que
                     # execute_spin: el estado de free spins se lee FRESCO y los giros
                     # concurrentes de la sesión se serializan.
