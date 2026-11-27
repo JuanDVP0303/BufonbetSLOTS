@@ -1,0 +1,160 @@
+"""
+Versionado de la matemática (S14).
+
+La matemática completa de una versión se describe con un `spec` JSON canónico (rejilla,
+modo, bandas, paytable, líneas, wilds, scatters, tiradas gratis, jackpot y tope de
+premio) y se identifica por su SHA-256.
+
+Ciclo de vida de una versión:
+  - BORRADOR mientras no se ha jugado: las tablas en vivo (SymbolPayout, ReelStrip,
+    Payline, ...) se pueden editar y la calibración las ajusta en el sitio.
+  - CONGELADA con su primera tirada (`MathModelSnapshot`). Desde entonces los giros se
+    juegan SIEMPRE desde la foto, así que una edición posterior de las tablas no cambia
+    ni lo que se juega ni lo que se auditó. Cambiar la matemática exige una versión
+    nueva (`editable_rtp_config`), con su propia RTPConfiguration; la anterior se cierra.
+  - Cualquier tirada se puede reproducir con su foto (`replay_spin`).
+"""
+import hashlib
+import json
+from decimal import Decimal
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+
+from app_rtp.models import RTPConfiguration
+from app_rtp.services import get_active_rtp_config
+
+from .engine import FreeSpinsSpec, JackpotSpec, SlotEngine
+from .models import (
+    DropJackpot,
+    FreeSpinsFeature,
+    MathModelSnapshot,
+    ReelStrip,
+    SymbolPayout,
+)
+
+SPEC_SCHEMA = 1
+
+
+# --------------------------------------------------------------------------- #
+# Spec canónico
+# --------------------------------------------------------------------------- #
+def live_spec(game, math_version):
+    """La matemática de `math_version` tal como está AHORA en las tablas en vivo."""
+    strips = list(ReelStrip.objects.filter(game=game, math_version=math_version).order_by("reel_index"))
+    if len(strips) != game.grid_cols:
+        raise ValidationError(
+            f"Configuración inválida: se esperan {game.grid_cols} bandas para "
+            f"math_version '{math_version}', se encontraron {len(strips)}."
+        )
+    paytable = sorted(
+        [p.symbol.code, p.count, str(p.multiplier)]
+        for p in SymbolPayout.objects.filter(game=game).select_related("symbol")
+    )
+    free_spins = None
+    fs = FreeSpinsFeature.objects.filter(game=game, is_active=True).first()
+    scatters = sorted(game.symbols.filter(is_scatter=True).values_list("code", flat=True))
+    if fs is not None and scatters:  # sin símbolo scatter no hay forma de disparar
+        free_spins = {
+            "trigger_count": fs.trigger_scatter_count,
+            "spins_awarded": fs.spins_awarded,
+            "multiplier": int(fs.multiplier),  # el motor trabaja con enteros (ver S17)
+            "retrigger": fs.retrigger,
+        }
+    jackpot = None
+    dj = DropJackpot.objects.filter(game=game, is_active=True).first()
+    if dj is not None:
+        jackpot = {
+            "probability": str(dj.trigger_probability),
+            "award_amount": dj.award_amount,
+            "currency": dj.currency.upper(),
+        }
+    return {
+        "schema": SPEC_SCHEMA,
+        "grid": {"cols": game.grid_cols, "rows": game.grid_rows},
+        "win_mode": game.win_mode,
+        "reels": [list(s.strip) for s in strips],
+        "paylines": [list(pl.pattern) for pl in game.paylines.order_by("index")],
+        "paytable": paytable,
+        "wilds": sorted(game.symbols.filter(is_wild=True).values_list("code", flat=True)),
+        "scatters": scatters,
+        "free_spins": free_spins,
+        "jackpot": jackpot,
+        "max_win_multiplier": game.max_win_multiplier or None,
+    }
+
+
+def spec_sha256(spec):
+    canonical = json.dumps(spec, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def engine_from_spec(spec, *, rng=None, currency=None):
+    """
+    Construye el motor a partir de un spec. `currency`: moneda de la sesión; el jackpot
+    (premio fijo en SU moneda) solo se incluye si coincide (S13). Sin moneda
+    (simulación, calibración, reproducción) se incluye tal cual.
+    """
+    jackpot = None
+    jp = spec.get("jackpot")
+    if jp is not None and (currency is None or jp["currency"] == currency.upper()):
+        jackpot = JackpotSpec(
+            is_active=True, probability=Decimal(jp["probability"]), award_amount=jp["award_amount"]
+        )
+    free_spins = None
+    fs = spec.get("free_spins")
+    if fs is not None:
+        free_spins = FreeSpinsSpec(
+            is_active=True, scatter_symbols=frozenset(spec["scatters"]),
+            trigger_count=fs["trigger_count"], spins_awarded=fs["spins_awarded"],
+            multiplier=fs["multiplier"], retrigger=fs["retrigger"],
+        )
+    return SlotEngine(
+        reels=spec["reels"],
+        rows=spec["grid"]["rows"],
+        cols=spec["grid"]["cols"],
+        paylines=spec["paylines"],
+        win_mode=spec["win_mode"],
+        paytable={(code, count): Decimal(mult) for code, count, mult in spec["paytable"]},
+        wild_symbols=set(spec["wilds"]),
+        jackpot=jackpot,
+        free_spins=free_spins,
+        max_win_multiplier=spec.get("max_win_multiplier"),
+        rng=rng,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Versiones congeladas
+# --------------------------------------------------------------------------- #
+def snapshot_for(game, math_version):
+    return MathModelSnapshot.objects.filter(game=game, math_version=math_version).first()
+
+
+@transaction.atomic
+def freeze_math_version(game, rtp_config):
+    """
+    Congela la versión de `rtp_config` con la matemática en vivo (idempotente). Bloquea
+    la fila de la configuración: así se serializa con una recalibración en curso, que
+    bloquea la misma fila antes de tocar las tablas.
+    """
+    RTPConfiguration.objects.select_for_update().filter(pk=rtp_config.pk).first()
+    spec = live_spec(game, rtp_config.math_version)
+    snap, _created = MathModelSnapshot.objects.get_or_create(
+        game=game, math_version=rtp_config.math_version,
+        defaults={"spec": spec, "sha256": spec_sha256(spec)},
+    )
+    return snap
+
+
+def frozen_spec(game, rtp_config):
+    """La matemática con la que se JUEGA `rtp_config`: su foto (se congela si falta)."""
+    snap = snapshot_for(game, rtp_config.math_version) or freeze_math_version(game, rtp_config)
+    return snap.spec
+
+
+def active_spec(game, operator=None):
+    """La matemática vigente (la que se juega o se jugará): foto si existe, si no la viva."""
+    rtp_config = get_active_rtp_config(game=game, operator=operator)
+    snap = snapshot_for(game, rtp_config.math_version)
+    return snap.spec if snap is not None else live_spec(game, rtp_config.math_version)

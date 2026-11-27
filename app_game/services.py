@@ -31,9 +31,9 @@ from app_wallet_integration.wallet import (
 
 from django.db.models import F, Q
 
-from .engine import FreeSpinsSpec, JackpotSpec, SlotEngine, default_paylines, simulate_rtp
+from .engine import default_paylines, simulate_rtp
+from .mathspec import active_spec, engine_from_spec, frozen_spec, live_spec
 from .models import (
-    DropJackpot,
     FreeRoundGrant,
     FreeRoundStatus,
     FreeSpinsFeature,
@@ -55,61 +55,11 @@ logger = logging.getLogger(__name__)
 
 def build_engine(game, math_version, rng=None, currency=None):
     """
-    Construye un SlotEngine (puro) a partir de la configuración en BD.
-
-    `currency`: moneda de la sesión que va a jugar. El drop jackpot tiene un premio fijo
-    en unidades menores de SU moneda, así que solo se incluye si coincide (S13). Sin
-    moneda (simulación/calibración) se incluye tal cual.
+    Motor con la matemática EN VIVO de `math_version` (calibración, simulación del
+    borrador). Los giros reales no lo usan: juegan desde la foto congelada de su versión
+    (mathspec.frozen_spec). `currency`: ver mathspec.engine_from_spec (jackpot, S13).
     """
-    strips = list(
-        ReelStrip.objects.filter(game=game, math_version=math_version).order_by("reel_index")
-    )
-    if len(strips) != game.grid_cols:
-        raise ValidationError(
-            f"Configuración inválida: se esperan {game.grid_cols} bandas para "
-            f"math_version '{math_version}', se encontraron {len(strips)}."
-        )
-    reels = [s.strip for s in strips]
-    paytable = {
-        (p.symbol.code, p.count): p.multiplier
-        for p in SymbolPayout.objects.filter(game=game).select_related("symbol")
-    }
-    paylines = [pl.pattern for pl in game.paylines.order_by("index")]
-    wilds = set(game.symbols.filter(is_wild=True).values_list("code", flat=True))
-
-    jackpot = None
-    dj = DropJackpot.objects.filter(game=game, is_active=True).first()
-    if dj is not None and currency is not None and dj.currency.upper() != currency.upper():
-        dj = None  # premio en otra moneda: no se sortea en esta sesión
-    if dj is not None:
-        jackpot = JackpotSpec(
-            is_active=True, probability=dj.trigger_probability, award_amount=dj.award_amount
-        )
-
-    free_spins = None
-    fs = FreeSpinsFeature.objects.filter(game=game, is_active=True).first()
-    if fs is not None:
-        scatters = frozenset(game.symbols.filter(is_scatter=True).values_list("code", flat=True))
-        if scatters:  # sin símbolo scatter no hay forma de disparar
-            free_spins = FreeSpinsSpec(
-                is_active=True, scatter_symbols=scatters,
-                trigger_count=fs.trigger_scatter_count, spins_awarded=fs.spins_awarded,
-                multiplier=int(fs.multiplier), retrigger=fs.retrigger,
-            )
-
-    return SlotEngine(
-        reels=reels,
-        rows=game.grid_rows,
-        cols=game.grid_cols,
-        paylines=paylines,
-        win_mode=game.win_mode,
-        paytable=paytable,
-        wild_symbols=wilds,
-        jackpot=jackpot,
-        free_spins=free_spins,
-        max_win_multiplier=game.max_win_multiplier,
-        rng=rng,
-    )
+    return engine_from_spec(live_spec(game, math_version), rng=rng, currency=currency)
 
 
 # --------------------------------------------------------------------------- #
@@ -355,7 +305,8 @@ def execute_spin(*, game_session, bet_amount, idempotency_key, rng=None):
         _validate_bet(game, currency, bet_amount)
 
     rtp_config = get_active_rtp_config(game=game, operator=operator)
-    engine = build_engine(game, rtp_config.math_version, rng=rng, currency=currency)
+    # Se juega SIEMPRE la foto congelada de la versión (S14), no las tablas en vivo.
+    engine = engine_from_spec(frozen_spec(game, rtp_config), rng=rng, currency=currency)
 
     wallet = get_wallet_client(operator)
 
@@ -577,7 +528,8 @@ def execute_internal_spin(*, game_session, bet_amount, rng=None):
         _validate_bet(game, currency, bet_amount)
 
     rtp_config = get_active_rtp_config(game=game, operator=None)
-    engine = build_engine(game, rtp_config.math_version, rng=rng, currency=currency)
+    # Se juega SIEMPRE la foto congelada de la versión (S14), no las tablas en vivo.
+    engine = engine_from_spec(frozen_spec(game, rtp_config), rng=rng, currency=currency)
 
     wallet_id = user.wallet.pk
     ref = str(uuid.uuid4())
@@ -910,7 +862,7 @@ def simulate_game_rtp(game, spins, bet_amount=None):
     # QA/verificación: se usa Mersenne Twister (random.Random), mucho más rápido
     # que el CSPRNG de producción. Para MEDIR el RTP es equivalente (uniforme) y
     # evita bloquear el worker varios segundos en 100k+ tiros.
-    engine = build_engine(game, rtp_config.math_version, rng=random.Random())
+    engine = engine_from_spec(active_spec(game), rng=random.Random())  # lo que se juega
     if bet_amount is None:
         profile = game.bet_profiles.filter(is_active=True).first()
         bet_amount = profile.default_bet if profile else 100

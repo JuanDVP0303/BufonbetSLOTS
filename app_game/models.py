@@ -348,6 +348,43 @@ class ReelStrip(BaseModel):
         return f"{self.game.slug} v{self.math_version} reel {self.reel_index}"
 
 
+class MathSnapshotImmutableError(Exception):
+    """Se lanza al intentar modificar o borrar una foto congelada de la matemática."""
+
+
+class MathModelSnapshot(BaseModel):
+    """
+    Foto INMUTABLE de la matemática completa de una versión (S14): rejilla, modo, bandas,
+    paytable, líneas, wilds, scatters, tiradas gratis, jackpot y tope de premio.
+
+    Se congela con la PRIMERA tirada de la versión y, desde entonces, los giros de esa
+    versión se juegan SIEMPRE desde esta foto: editar las tablas en vivo no cambia lo que
+    se juega ni lo que se auditó. Cambiar la matemática de una versión ya jugada exige
+    una versión nueva (ver app_game.mathspec). `sha256` es la huella de la matemática
+    exacta: la que se entrega al laboratorio y permite reproducir cualquier tirada.
+    """
+
+    game = models.ForeignKey(Game, related_name="math_snapshots", on_delete=models.PROTECT)
+    math_version = models.CharField(max_length=40)
+    spec = models.JSONField()
+    sha256 = models.CharField(max_length=64)
+
+    class Meta:
+        db_table = "game_math_snapshot"
+        unique_together = ("game", "math_version")
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise MathSnapshotImmutableError("Una versión congelada de la matemática no se modifica.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise MathSnapshotImmutableError("Una versión congelada de la matemática no se borra.")
+
+    def __str__(self):
+        return f"{self.game_id} {self.math_version} sha256={self.sha256[:12]}"
+
+
 class GameSession(BaseModel):
     """
     Sesión de juego. Puede pertenecer a:
