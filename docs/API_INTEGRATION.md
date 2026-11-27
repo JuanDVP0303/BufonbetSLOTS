@@ -314,6 +314,9 @@ multiplican. Nuestro iframe encadena las tiradas gratis automáticamente.
 ### Jackpot
 
 - `jackpot_triggered` / `jackpot_win`: premio de jackpot (si el juego lo tiene).
+- El jackpot tiene un premio fijo en la moneda para la que está configurado y **solo se
+  sortea en sesiones de esa moneda**. En otras monedas `jackpot_triggered` es siempre `false`.
+- El tope de premio por tiro (`max_win_capped`) no recorta el jackpot.
 
 ---
 

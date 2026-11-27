@@ -53,8 +53,14 @@ from .models import (
 logger = logging.getLogger(__name__)
 
 
-def build_engine(game, math_version, rng=None):
-    """Construye un SlotEngine (puro) a partir de la configuración en BD."""
+def build_engine(game, math_version, rng=None, currency=None):
+    """
+    Construye un SlotEngine (puro) a partir de la configuración en BD.
+
+    `currency`: moneda de la sesión que va a jugar. El drop jackpot tiene un premio fijo
+    en unidades menores de SU moneda, así que solo se incluye si coincide (S13). Sin
+    moneda (simulación/calibración) se incluye tal cual.
+    """
     strips = list(
         ReelStrip.objects.filter(game=game, math_version=math_version).order_by("reel_index")
     )
@@ -73,6 +79,8 @@ def build_engine(game, math_version, rng=None):
 
     jackpot = None
     dj = DropJackpot.objects.filter(game=game, is_active=True).first()
+    if dj is not None and currency is not None and dj.currency.upper() != currency.upper():
+        dj = None  # premio en otra moneda: no se sortea en esta sesión
     if dj is not None:
         jackpot = JackpotSpec(
             is_active=True, probability=dj.trigger_probability, award_amount=dj.award_amount
@@ -347,7 +355,7 @@ def execute_spin(*, game_session, bet_amount, idempotency_key, rng=None):
         _validate_bet(game, currency, bet_amount)
 
     rtp_config = get_active_rtp_config(game=game, operator=operator)
-    engine = build_engine(game, rtp_config.math_version, rng=rng)
+    engine = build_engine(game, rtp_config.math_version, rng=rng, currency=currency)
 
     wallet = get_wallet_client(operator)
 
@@ -569,7 +577,7 @@ def execute_internal_spin(*, game_session, bet_amount, rng=None):
         _validate_bet(game, currency, bet_amount)
 
     rtp_config = get_active_rtp_config(game=game, operator=None)
-    engine = build_engine(game, rtp_config.math_version, rng=rng)
+    engine = build_engine(game, rtp_config.math_version, rng=rng, currency=currency)
 
     wallet_id = user.wallet.pk
     ref = str(uuid.uuid4())
