@@ -178,6 +178,10 @@ de cada casino (o pídeme la acción de management para recalibrarlos en lote).
 - [ ] `DJANGO_CORS_ALLOWED_ORIGINS` solo con dominios de operadores reales.
 - [ ] Backups automáticos de PostgreSQL (la auditoría de giros es inmutable y encadenada
       por hash: no la toques; respáldala).
+- [ ] Verificación periódica de la auditoría (p. ej. cron diario):
+      `python manage.py verify_audit_chain`. Sale con error si un registro fue alterado o
+      falta en medio. Guarda **fuera del servidor** el hash de cabeza que imprime: es lo
+      único que permite detectar que se borraron los últimos registros.
 - [ ] Firewall: solo 80/443 públicos; Postgres/Redis solo local.
 
 ## 11. Prueba de humo (que funciona)
