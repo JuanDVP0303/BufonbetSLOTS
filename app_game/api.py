@@ -244,6 +244,9 @@ def _spin_payload(outcome, currency, meta):
         "free_rounds_remaining": meta.get("free_rounds_remaining", 0),
         # Apuesta realmente jugada (difiere de la pedida si fue ronda gratis otorgada).
         "bet_amount": meta.get("bet_amount"),
+        # True si es un reintento con la misma idempotency_key: se devuelve la tirada ya
+        # registrada, sin girar, cobrar ni pagar de nuevo.
+        "replayed": meta.get("replayed", False),
     }
 
 
@@ -514,7 +517,8 @@ class EmbedSpinView(APIView):
                     locked = GameSession.objects.select_for_update().get(pk=session.pk)
                     is_free, _, _ = free_spins_precontext(locked)
                     ps = PlayerSession.objects.select_for_update().get(pk=session.player_session_id)
-                    if not is_free and ps.demo_balance < bet:
+                    retry = Spin.objects.filter(game_session=locked, idempotency_key=idem).exists()
+                    if not is_free and not retry and ps.demo_balance < bet:
                         return Response(
                             {"detail": "Saldo insuficiente.", "code": "insufficient_funds"},
                             status=status.HTTP_402_PAYMENT_REQUIRED,
@@ -524,9 +528,10 @@ class EmbedSpinView(APIView):
                     )
                     # Lo cobrado sale de lo que REALMENTE se jugó (tirada gratis de scatter u
                     # otorgada => 0; si no, la apuesta jugada), no de la petición.
-                    charge = 0 if meta["in_free_spins"] else meta["bet_amount"]
-                    ps.demo_balance = ps.demo_balance - charge + outcome.total_win
-                    ps.save(update_fields=["demo_balance"])
+                    if not meta["replayed"]:  # un reintento ya se cobró y pagó
+                        charge = 0 if meta["in_free_spins"] else meta["bet_amount"]
+                        ps.demo_balance = ps.demo_balance - charge + outcome.total_win
+                        ps.save(update_fields=["demo_balance"])
                 balance = ps.demo_balance
         except InsufficientWalletFunds:
             return Response(

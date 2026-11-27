@@ -6,6 +6,7 @@ import json
 import logging
 import random
 import uuid
+from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.core.exceptions import ValidationError
@@ -278,6 +279,112 @@ def _settle_wallet(*, wallet, operator, player_session, tx_type, amount, idempot
     return tx
 
 
+@dataclass(frozen=True)
+class RecordedOutcome:
+    """
+    Resultado de una tirada YA registrada, leído del Spin, para responder a un reintento
+    con la misma idempotency_key sin volver a girar. Expone lo mismo que SpinOutcome
+    usa la respuesta de la API.
+    """
+
+    matrix: list
+    winning_lines: list
+    total_win: int
+    bet_amount: int
+
+    def _marker(self, kind):
+        return next((w for w in self.winning_lines if w.get("type") == kind), None)
+
+    @property
+    def jackpot_win(self):
+        return (self._marker("DROP_JACKPOT") or {}).get("amount", 0)
+
+    @property
+    def jackpot_triggered(self):
+        return self._marker("DROP_JACKPOT") is not None
+
+    @property
+    def base_win(self):
+        return self.total_win - self.jackpot_win
+
+    @property
+    def max_win_capped(self):
+        return self._marker("MAX_WIN_CAP") is not None
+
+    @property
+    def scatter_count(self):
+        return (self._marker("FREE_SPINS") or {}).get("scatters", 0)
+
+    @property
+    def free_spins_triggered(self):
+        return self._marker("FREE_SPINS") is not None
+
+    @property
+    def free_spins_awarded(self):
+        return (self._marker("FREE_SPINS") or {}).get("awarded", 0)
+
+    @property
+    def win_multiplier(self):
+        # Los premios de línea/ways se guardan antes del multiplicador de la ronda.
+        game_wins = sum(w.get("amount", 0) for w in self.winning_lines if "type" not in w)
+        if game_wins and not self.max_win_capped and self.base_win % game_wins == 0:
+            return max(1, self.base_win // game_wins)
+        return 1
+
+    def winning_lines_json(self):
+        return list(self.winning_lines)
+
+
+def _prior_spin(game_session, idempotency_key):
+    """
+    Tirada ya registrada con esta clave en ESTA sesión (reintento), o None. Si la clave ya
+    se usó en otra sesión, se rechaza: si no, su débito confirmado serviría para girar
+    gratis aquí (la unicidad de la billetera es por operador, no por sesión).
+    """
+    spin = Spin.objects.filter(game_session=game_session, idempotency_key=idempotency_key).first()
+    if spin is not None:
+        return spin
+    tx = (
+        WalletTransaction.objects.filter(
+            operator_id=game_session.player_session.operator_id,
+            idempotency_key__in=[f"{idempotency_key}:debit", f"{idempotency_key}:credit"],
+        )
+        .select_related("spin")
+        .order_by("created_at")
+        .first()
+    )
+    if tx is None:
+        return None
+    other_session = tx.spin_id is not None and tx.spin.game_session_id != game_session.id
+    if tx.player_session_id != game_session.player_session_id or other_session:
+        raise ValidationError(
+            "La idempotency_key ya se usó en otra sesión de juego.", code="idempotency_conflict"
+        )
+    return tx.spin  # tirada anterior a Spin.idempotency_key, o None si no llegó a registrarse
+
+
+def _replayed_result(game_session, prior):
+    """Respuesta a un reintento: la tirada registrada, sin girar, cobrar ni pagar de nuevo."""
+    txs = list(WalletTransaction.objects.filter(spin=prior).order_by("created_at"))
+    paid = any(t.type == TransactionType.DEBIT for t in txs)
+    confirmed = [t for t in txs if t.status == TransactionStatus.CONFIRMED]
+    balance = (confirmed[-1].response_payload or {}).get("balance") if confirmed else None
+    grant = _active_free_round_grant(game_session)
+    meta = {
+        "in_free_spins": not paid,
+        "free_spins_remaining": ((game_session.feature_state or {}).get("free_spins") or {}).get("remaining", 0),
+        "free_rounds_remaining": grant.remaining if grant is not None else 0,
+        "bet_amount": prior.bet_amount,
+        "wallet_balance": balance,
+        "replayed": True,
+    }
+    outcome = RecordedOutcome(
+        matrix=prior.matrix_result, winning_lines=prior.winning_lines,
+        total_win=prior.win_amount, bet_amount=prior.bet_amount,
+    )
+    return prior, outcome, meta
+
+
 @transaction.atomic
 def execute_spin(*, game_session, bet_amount, idempotency_key, rng=None):
     """
@@ -285,6 +392,11 @@ def execute_spin(*, game_session, bet_amount, idempotency_key, rng=None):
     Devuelve (Spin, SpinOutcome). `rng` es inyectable para tests deterministas.
     """
     game_session = _lock_game_session(game_session)
+    # Reintento con la misma clave: se devuelve la tirada ya registrada (con la sesión
+    # bloqueada, así que dos reintentos simultáneos tampoco giran dos veces).
+    prior = _prior_spin(game_session, idempotency_key)
+    if prior is not None:
+        return _replayed_result(game_session, prior)
     game = game_session.game
     player_session = game_session.player_session
     operator = player_session.operator
@@ -348,7 +460,7 @@ def execute_spin(*, game_session, bet_amount, idempotency_key, rng=None):
             lines_played=len(engine.paylines), matrix_result=outcome.matrix,
             winning_lines=outcome.winning_lines_json(),
             rng_algorithm="secrets.SystemRandom", rng_seed=json.dumps(outcome.stops),
-            status=SpinStatus.SETTLED,
+            idempotency_key=idempotency_key, status=SpinStatus.SETTLED,
         )
         WalletTransaction.objects.filter(
             operator=operator, idempotency_key=f"{idempotency_key}:debit", spin__isnull=True
@@ -392,6 +504,7 @@ def execute_spin(*, game_session, bet_amount, idempotency_key, rng=None):
         "free_rounds_remaining": grant.remaining if grant is not None else 0,
         "bet_amount": bet_amount,  # puede diferir del pedido si fue ronda otorgada
         "wallet_balance": wallet_balance,  # saldo real del operador (None en demo)
+        "replayed": False,
     }
     return spin, outcome, meta
 

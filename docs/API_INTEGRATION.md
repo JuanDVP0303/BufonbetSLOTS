@@ -198,8 +198,10 @@ iframe (§4.2); es más simple y seguro.**
 }
 ```
 
-- `idempotency_key`: genérala única por intento. Un reintento con la misma clave **no
-  duplica** el débito ni el crédito.
+- `idempotency_key`: genérala única por tirada. Un reintento con la misma clave (p. ej.
+  tras un timeout) **no vuelve a girar**: devuelve la tirada ya registrada, con el mismo
+  `spin_id` y `"replayed": true`, sin duplicar el débito ni el crédito. Una clave ya usada
+  en otra sesión se rechaza con 400.
 - La sesión debe pertenecer a tu operador (si no, 403).
 
 **Respuesta:** el mismo cuerpo de resultado que se describe en §5.

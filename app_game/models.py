@@ -466,6 +466,10 @@ class Spin(BaseModel):
     rng_seed = models.CharField(
         max_length=128, blank=True, help_text="Semilla/estado para reproducibilidad y prueba."
     )
+    # Clave de idempotencia del intento (la del operador o la del iframe). Un reintento con
+    # la misma clave devuelve esta tirada en lugar de girar otra vez. Vacía en tiradas
+    # anteriores a este campo y en el modo jugador interno.
+    idempotency_key = models.CharField(max_length=140, blank=True, default="")
     status = models.CharField(
         max_length=10, choices=SpinStatus.choices, default=SpinStatus.PENDING
     )
@@ -473,6 +477,13 @@ class Spin(BaseModel):
     class Meta:
         db_table = "game_spin"
         indexes = [models.Index(fields=["game", "created_at"])]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["game_session", "idempotency_key"],
+                condition=~models.Q(idempotency_key=""),
+                name="uq_spin_session_idempotency",
+            ),
+        ]
 
     def __str__(self):
         return f"spin {self.id} bet={self.bet_amount} win={self.win_amount}"
