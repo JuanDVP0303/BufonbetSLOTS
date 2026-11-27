@@ -15,8 +15,25 @@ refuérzalo de verdad con:
 import hashlib
 import json
 
-from django.db import models
+from django.db import connection, models, transaction
 from django.utils import timezone
+
+# Clave fija del advisory lock que serializa la escritura de la cadena (bigint con signo).
+AUDIT_CHAIN_LOCK_KEY = int.from_bytes(
+    hashlib.sha256(b"slotforge:audit_spin_log:chain").digest()[:8], "big", signed=True
+)
+
+
+def _lock_audit_chain():
+    """
+    Serializa la escritura de la cadena hasta el COMMIT de la transacción en curso.
+    Bloquear la última fila con FOR UPDATE no basta: con LIMIT, dos escritores esperan a
+    la misma fila y, al soltarse, ambos la releen como "última". El advisory lock de
+    transacción sí ordena a todos los escritores. (SQLite ya serializa las escrituras.)
+    """
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(%s)", [AUDIT_CHAIN_LOCK_KEY])
 
 
 class AuditImmutableError(Exception):
@@ -87,14 +104,15 @@ class SpinAuditLog(models.Model):
             raise AuditImmutableError(
                 "Los registros de auditoría son inmutables y no pueden modificarse."
             )
-        # Encadena con el último registro existente.
-        # NOTA de concurrencia: para alta concurrencia, serializa la escritura de la
-        # cadena (p.ej. una cola/worker único, o SELECT ... FOR UPDATE sobre un
-        # registro "cabeza") para evitar carreras en prev_hash.
-        last = SpinAuditLog.objects.order_by("-sequence_number").first()
-        self.prev_hash = last.record_hash if last else ""
-        self.record_hash = self.compute_record_hash()
-        super().save(*args, **kwargs)
+        # Encadena con el último registro existente, con la cadena bloqueada hasta el
+        # commit: dos giros simultáneos no pueden leer el mismo "último" registro. El giro
+        # escribe la auditoría al final, así que el lock se retiene muy poco tiempo.
+        with transaction.atomic():
+            _lock_audit_chain()
+            last = SpinAuditLog.objects.order_by("-sequence_number").first()
+            self.prev_hash = last.record_hash if last else ""
+            self.record_hash = self.compute_record_hash()
+            super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
         raise AuditImmutableError("Los registros de auditoría no pueden eliminarse.")
