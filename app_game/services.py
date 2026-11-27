@@ -336,6 +336,9 @@ def _replayed_result(game_session, prior):
         "free_rounds_remaining": grant.remaining if grant is not None else 0,
         "bet_amount": prior.bet_amount,
         "wallet_balance": balance,
+        "credit_pending": any(
+            t.type == TransactionType.CREDIT and t.status == TransactionStatus.PENDING for t in txs
+        ),
         "replayed": True,
     }
     outcome = RecordedOutcome(

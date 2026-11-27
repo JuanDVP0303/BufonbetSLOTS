@@ -222,3 +222,13 @@ def test_phases_of_concurrent_spins_do_not_interleave(monkeypatch):
 
     assert sorted(results) == [(200, False), (200, True)], results
     assert [a for a, _k in fake.calls] == ["debit"]  # un solo cobro
+
+
+def test_retry_of_a_spin_with_pending_credit_reports_it(operator_session, wallet):
+    wallet.fail["credit"] = WalletError("timeout")
+    spin, _outcome, _meta = _spin(operator_session, STOP_LINE_WIN, key="pend-1")
+
+    again, _o, meta = _spin(operator_session, STOP_NOTHING, key="pend-1")
+
+    assert again.pk == spin.pk
+    assert meta["replayed"] is True and meta["credit_pending"] is True
