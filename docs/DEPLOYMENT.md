@@ -162,12 +162,27 @@ server {
   producción, guárdalo como variable de entorno, no en texto plano en la BD.
 - Todo por **HTTPS**.
 
-## 9. RTP: recalibra los casinos existentes
+## 9. RTP y versiones de la matemática
 
-La calibración de RTP corre **solo al crear un casino o al editarle el RTP**. Los casinos
-que ya existían antes de esta versión siguen con su matemática anterior hasta que se
-recalibren. En el servidor, tras migrar, entra al panel del master y **re-guarda el RTP**
-de cada casino (o pídeme la acción de management para recalibrarlos en lote).
+Cada versión de la matemática (`math_version`) se **congela** con su primera tirada: se
+guarda una foto inmutable con su SHA-256 (`MathModelSnapshot`) y los giros de esa versión
+se juegan siempre desde ella.
+
+- **Cambiar el RTP o la rejilla de un casino ya jugado** (panel del master) abre una
+  versión NUEVA (`v1` → `v2`) con su propia configuración de RTP, **sin referencia de
+  certificación**, y cierra la anterior. Las tiradas antiguas conservan su versión y se
+  pueden reproducir (`python manage.py replay_spin <spin_id>`). El cambio queda en
+  `RTPChangeAudit` con el usuario que lo hizo.
+- Un casino que aún no se ha jugado se recalibra en el sitio (sigue siendo borrador).
+- **Editar la matemática a mano** (admin de Django, scripts) sobre una versión ya jugada
+  **no tiene efecto** en el juego: hay que publicarla como versión nueva con
+  `python manage.py publish_math_version <slug>`.
+- En mercado regulado, cada versión nueva debe certificarse antes de abrirse al público:
+  apunta el nº de informe del laboratorio en `RTPConfiguration.certification_reference`.
+
+Casinos anteriores a este cambio: su versión vigente se congela con su primera tirada tras
+el despliegue, con la matemática que haya en vivo en ese momento. Las tiradas anteriores
+al versionado no tienen foto y no se pueden reproducir.
 
 ## 10. Checklist de seguridad
 

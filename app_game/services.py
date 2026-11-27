@@ -32,7 +32,7 @@ from app_wallet_integration.wallet import (
 from django.db.models import F, Q
 
 from .engine import default_paylines, simulate_rtp
-from .mathspec import active_spec, engine_from_spec, frozen_spec, live_spec
+from .mathspec import active_spec, editable_rtp_config, engine_from_spec, frozen_spec, live_spec
 from .models import (
     FreeRoundGrant,
     FreeRoundStatus,
@@ -780,7 +780,8 @@ def calibrate_game_rtp(game, *, math_version, target_rtp, tol=0.0025):
     return measured
 
 
-def resize_game(game, *, grid_cols, grid_rows):
+@transaction.atomic
+def resize_game(game, *, grid_cols, grid_rows, changed_by=None):
     """
     Cambia el tamaño de la rejilla (rodillos × filas) de un casino YA creado.
 
@@ -792,6 +793,8 @@ def resize_game(game, *, grid_cols, grid_rows):
          ser válidas al cambiar el tamaño).
       4. RE-CALIBRA el RTP al objetivo vigente (la matemática cambió).
 
+    Si la versión vigente ya se jugó, todo esto se hace sobre una versión NUEVA (S14):
+    la anterior conserva su rejilla, bandas y foto congelada para sus tiradas.
     Devuelve el juego.
     """
     grid_cols = int(grid_cols)
@@ -799,7 +802,9 @@ def resize_game(game, *, grid_cols, grid_rows):
     if not (3 <= grid_cols <= 7 and 3 <= grid_rows <= 6):
         raise ValidationError("Rodillos permitidos 3–7 y filas 3–6.")
 
-    rtp_config = get_active_rtp_config(game=game, operator=None)
+    rtp_config = editable_rtp_config(
+        game, reason=f"Cambio de rejilla a {grid_cols}x{grid_rows}", changed_by=changed_by
+    )
     math_version = rtp_config.math_version
 
     game.grid_cols = grid_cols
@@ -843,13 +848,15 @@ def resize_game(game, *, grid_cols, grid_rows):
     return game
 
 
-def set_game_target_rtp(game, target_rtp):
+@transaction.atomic
+def set_game_target_rtp(game, target_rtp, changed_by=None):
     """
     Cambia el RTP objetivo de un casino YA creado y RE-CALIBRA la paytable para
-    cumplirlo. Devuelve el RTP final medido tras el cuadre.
+    cumplirlo. Si la versión vigente ya se jugó, se calibra una versión NUEVA (S14) y la
+    anterior queda cerrada e intacta. Devuelve el RTP final medido tras el cuadre.
     """
-    rtp_config = get_active_rtp_config(game=game, operator=None)
     target = Decimal(str(target_rtp))
+    rtp_config = editable_rtp_config(game, reason=f"RTP objetivo a {target}", changed_by=changed_by)
     rtp_config.target_rtp = target
     rtp_config.house_margin = Decimal("1") - target
     rtp_config.save(update_fields=["target_rtp", "house_margin"])

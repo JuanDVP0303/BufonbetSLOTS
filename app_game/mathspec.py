@@ -16,12 +16,14 @@ Ciclo de vida de una versión:
 """
 import hashlib
 import json
+import re
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 
-from app_rtp.models import RTPConfiguration
+from app_rtp.models import RTPChangeAudit, RTPConfiguration
 from app_rtp.services import get_active_rtp_config
 
 from .engine import FreeSpinsSpec, JackpotSpec, SlotEngine
@@ -30,6 +32,7 @@ from .models import (
     FreeSpinsFeature,
     MathModelSnapshot,
     ReelStrip,
+    Spin,
     SymbolPayout,
 )
 
@@ -158,3 +161,64 @@ def active_spec(game, operator=None):
     rtp_config = get_active_rtp_config(game=game, operator=operator)
     snap = snapshot_for(game, rtp_config.math_version)
     return snap.spec if snap is not None else live_spec(game, rtp_config.math_version)
+
+
+def _is_played(game, math_version):
+    return (
+        MathModelSnapshot.objects.filter(game=game, math_version=math_version).exists()
+        or Spin.objects.filter(game=game, math_version=math_version).exists()
+    )
+
+
+def _next_math_version(game, current):
+    used = set(ReelStrip.objects.filter(game=game).values_list("math_version", flat=True))
+    used |= set(RTPConfiguration.objects.filter(game=game).values_list("math_version", flat=True))
+    m = re.match(r"^(.*?)(\d+)$", current)
+    stem, n = (m.group(1), int(m.group(2))) if m else (f"{current}-", 1)
+    while True:
+        n += 1
+        candidate = f"{stem}{n}"[:40]
+        if candidate not in used:
+            return candidate
+
+
+@transaction.atomic
+def editable_rtp_config(game, *, reason, changed_by=None):
+    """
+    Devuelve la RTPConfiguration por defecto del juego lista para CAMBIAR su matemática.
+
+    - Versión sin jugar (borrador): la misma, bloqueada; se edita en el sitio.
+    - Versión ya jugada: se congela (si es de antes del versionado, con lo que haya en
+      vivo), se abre una versión nueva con copia de las bandas y una RTPConfiguration
+      nueva SIN certificación, y se cierra la anterior. Queda en RTPChangeAudit.
+    Debe llamarse dentro de la misma transacción que aplica el cambio.
+    """
+    current = get_active_rtp_config(game=game, operator=None)
+    current = RTPConfiguration.objects.select_for_update().get(pk=current.pk)
+    if not _is_played(game, current.math_version):
+        return current
+
+    freeze_math_version(game, current)
+    new_version = _next_math_version(game, current.math_version)
+    for rs in ReelStrip.objects.filter(game=game, math_version=current.math_version):
+        ReelStrip.objects.create(
+            game=game, math_version=new_version, reel_index=rs.reel_index, strip=rs.strip
+        )
+    now = timezone.now()
+    new = RTPConfiguration.objects.create(
+        game=game, operator=None, name=current.name, target_rtp=current.target_rtp,
+        house_margin=current.house_margin, math_version=new_version,
+        certification_reference="", is_active=True, effective_from=now,
+    )
+    current.is_active = False
+    current.effective_to = now
+    current.save(update_fields=["is_active", "effective_to"])
+    RTPChangeAudit.objects.create(
+        rtp_configuration=new, changed_by=changed_by,
+        old_value={"rtp_configuration": str(current.pk), "math_version": current.math_version,
+                   "target_rtp": str(current.target_rtp)},
+        new_value={"rtp_configuration": str(new.pk), "math_version": new_version,
+                   "target_rtp": str(new.target_rtp)},
+        reason=reason,
+    )
+    return new

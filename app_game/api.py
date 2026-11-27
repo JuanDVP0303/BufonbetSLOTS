@@ -863,9 +863,9 @@ class GameThemeView(APIView):
         if (new_cols is not None and new_cols != game.grid_cols) or (
             new_rows is not None and new_rows != game.grid_rows
         ):
-            resize_game(game, grid_cols=cols, grid_rows=rows)
+            resize_game(game, grid_cols=cols, grid_rows=rows, changed_by=request.user)
         if new_rtp is not None:
-            set_game_target_rtp(game, new_rtp)
+            set_game_target_rtp(game, new_rtp, changed_by=request.user)
         return Response(_game_row(game))
 
 
