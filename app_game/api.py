@@ -407,7 +407,8 @@ class MasterFreeRoundsView(APIView):
         code = request.query_params.get("operator")
         if code:
             qs = qs.filter(operator__code=code)
-        return paginate(request, qs, _grant_row)
+        # paginate() serializa la PÁGINA entera: se mapea _grant_row a cada concesión.
+        return Response(paginate(request, qs, lambda grants: [_grant_row(g) for g in grants]))
 
     def post(self, request):
         ser = FreeRoundGrantSerializer(data=request.data)
