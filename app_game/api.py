@@ -930,7 +930,11 @@ class SymbolAssetView(APIView):
         file = request.FILES.get("image")
         if not file:
             return Response({"detail": "Falta el archivo 'image'."}, status=status.HTTP_400_BAD_REQUEST)
-        symbol.image = file
+        try:
+            ext = check_image(file)
+        except UploadRejected as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        symbol.image.save(stored_name(game.slug, "symbol", code, ext=ext), file, save=False)
         symbol.save(update_fields=["image"])
         return Response({"code": code, "image_url": symbol.image.url})
 

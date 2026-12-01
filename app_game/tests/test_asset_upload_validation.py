@@ -136,6 +136,15 @@ def test_music_track_needs_audio_signature(master_client, fs_game):
     assert fs_game.music_track.name.endswith(".mp3")
 
 
+def test_symbol_sprite_is_validated_too(master_client, fs_game):
+    url = f"/api/v1/master/games/{fs_game.slug}/symbols/A/asset/"
+    bad = master_client.post(url, {"image": SimpleUploadedFile("a.html", HTML)}, format="multipart")
+    assert bad.status_code == 400, bad.content
+    good = master_client.post(url, {"image": SimpleUploadedFile("a.png", png_bytes())}, format="multipart")
+    assert good.status_code == 200, good.content
+    assert good.json()["image_url"].endswith(".png")
+
+
 def test_non_master_cannot_upload(fs_game):
     user = get_user_model().objects.create_user("p@test.local", "p@test.local", "x")
     client = APIClient()
