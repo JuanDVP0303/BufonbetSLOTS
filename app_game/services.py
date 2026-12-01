@@ -1043,6 +1043,13 @@ def build_theme(game, spec=None, *, operator=None):
     else:
         paylines = [pl.pattern for pl in game.paylines.order_by("index")]
 
+    # Cinemáticas en video (opcionales): {momento: {parte: {orientación: {códec: url}}}}.
+    # El cliente elige el códec (HEVC en Safari, WebM en el resto, MP4 sin alfa) y, si
+    # falta algo, usa la cinemática por código (docs/PLAN_VIDEOS.md).
+    videos: dict = {}
+    for v in game.videos.all():
+        videos.setdefault(v.moment, {}).setdefault(v.part, {}).setdefault(v.orientation, {})[v.codec] = v.file.url
+
     return {
         "title": game.title or game.name,
         "background_color": game.background_color,
@@ -1078,6 +1085,7 @@ def build_theme(game, spec=None, *, operator=None):
             "grid_frame": _url(game.grid_frame),
             "home_button": _url(game.home_button),
         },
+        "videos": videos,
     }
 
 
