@@ -114,6 +114,9 @@ DJANGO_CORS_ALLOWED_ORIGINS=
 # WALLET_SECRET_ENV_PREFIX=SLOTFORGE_
 # SOLO en local: deja que la URL de la billetera apunte a 127.0.0.1 / red privada.
 # WALLET_ALLOW_PRIVATE_HOSTS=1
+# Transición: firma HMAC antigua (sin marca de tiempo) para operadores que aún no
+# verifican "t=...,v1=..." (API_INTEGRATION.md §10). Quitar en cuanto migren.
+# WALLET_LEGACY_SIGNATURE=1
 ```
 
 - `DJANGO_DEBUG` **debe** ir en `false`.
