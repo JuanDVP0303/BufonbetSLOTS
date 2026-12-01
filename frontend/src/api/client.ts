@@ -2,6 +2,19 @@
 export const API_BASE: string = import.meta.env.VITE_API_BASE ?? "";
 const BASE = API_BASE;
 
+/** "Token" de las cuentas (master, operador, jugador): el JWT real va en una cookie
+ *  HttpOnly que el navegador manda solo y que JavaScript no puede leer (S12). Este
+ *  marcador solo indica "hay sesión"; no se manda en Authorization. */
+export const COOKIE_SESSION = "cookie-session";
+
+/** Cabeceras comunes: Bearer solo con un token real (el del iframe) y X-Requested-With,
+ *  que el backend exige en las peticiones que cambian algo con la cookie (CSRF). */
+export function authHeaders(token?: string | null): Record<string, string> {
+  const headers: Record<string, string> = { "X-Requested-With": "XMLHttpRequest" };
+  if (token && token !== COOKIE_SESSION) headers["Authorization"] = `Bearer ${token}`;
+  return headers;
+}
+
 export class ApiError extends Error {
   status: number;
   code?: string;
@@ -55,9 +68,8 @@ export function extractError(data: unknown, status: number): string {
 }
 
 export async function apiFetch<T>(path: string, opts: Options = {}): Promise<T> {
-  const headers: Record<string, string> = {};
+  const headers = authHeaders(opts.token);
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
-  if (opts.token) headers["Authorization"] = `Bearer ${opts.token}`;
 
   const ctrl = opts.timeoutMs ? new AbortController() : null;
   const timer = ctrl ? window.setTimeout(() => ctrl.abort(), opts.timeoutMs) : undefined;
@@ -95,8 +107,7 @@ export async function apiFetch<T>(path: string, opts: Options = {}): Promise<T> 
 
 /** Subida multipart (archivos). No fija Content-Type: el navegador pone el boundary. */
 export async function apiUpload<T>(path: string, formData: FormData, token?: string | null): Promise<T> {
-  const headers: Record<string, string> = {};
-  if (token) headers["Authorization"] = `Bearer ${token}`;
+  const headers = authHeaders(token);
   const res = await fetch(`${BASE}/api/v1${path}`, { method: "POST", headers, body: formData });
   const text = await res.text();
   let data: unknown = null;

@@ -1,4 +1,4 @@
-import { API_BASE, ApiError, apiFetch, apiUpload, extractError } from "./client";
+import { API_BASE, ApiError, apiFetch, apiUpload, authHeaders, extractError } from "./client";
 
 export interface PlayerRow {
   id: number;
@@ -317,7 +317,7 @@ export function uploadGameVideo(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${API_BASE}/api/v1/master/games/${slug}/videos/`);
-    xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    for (const [k, v] of Object.entries(authHeaders(token))) xhr.setRequestHeader(k, v);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(e.loaded / e.total);
     };

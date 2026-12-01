@@ -129,7 +129,8 @@ REST_FRAMEWORK = {
     # JWT para cuentas internas (jugador/master). No fuerza autenticación global:
     # cada vista declara sus permisos; las públicas (registro/login/spin) quedan abiertas.
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        # JWT por cookie HttpOnly (navegador) o por Authorization: Bearer (clientes de API).
+        "app_accounts.authentication.CookieJWTAuthentication",
     ),
     "DEFAULT_THROTTLE_CLASSES": (),
     "DEFAULT_THROTTLE_RATES": {},
@@ -156,6 +157,10 @@ SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(hours=12),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
 }
+
+# Cookie del JWT de las cuentas (S12): HttpOnly, SameSite=Strict, solo para /api/.
+AUTH_COOKIE_NAME = "slot_access"
+AUTH_COOKIE_SECURE = True  # development.py lo apaga para http://127.0.0.1
 
 # CORS: orígenes de operador autorizados a llamar la API desde el navegador. En
 # producción se listan por env (los dominios reales de cada operador). En desarrollo

@@ -8,9 +8,9 @@ export interface AuthUser {
   role: Role;
 }
 
+/** El JWT llega en una cookie HttpOnly, no en el cuerpo (S12). */
 interface AuthResult {
   user: AuthUser;
-  tokens: { access: string; refresh: string };
 }
 
 export interface MeResponse {
@@ -27,4 +27,6 @@ export const register = (email: string, password: string) =>
 export const login = (email: string, password: string) =>
   apiFetch<AuthResult>("/auth/login/", { method: "POST", body: { email, password } });
 
-export const me = (token: string) => apiFetch<MeResponse>("/auth/me/", { token });
+export const me = () => apiFetch<MeResponse>("/auth/me/");
+
+export const logout = () => apiFetch<null>("/auth/logout/", { method: "POST" });

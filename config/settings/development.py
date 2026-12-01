@@ -15,3 +15,6 @@ if not SECRET_KEY:
 CORS_ALLOW_ALL_ORIGINS = True
 
 # Necesario para que Django reconozca el protocolo correcto detrás de Nginx
+
+# La cookie de sesión de las cuentas viaja por http en local.
+AUTH_COOKIE_SECURE = False

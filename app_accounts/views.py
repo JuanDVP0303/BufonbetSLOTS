@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.db import transaction
 from django.db.models import F
@@ -29,9 +30,15 @@ from .services import apply_balance
 User = get_user_model()
 
 
-def _tokens_for(user) -> dict:
-    refresh = RefreshToken.for_user(user)
-    return {"access": str(refresh.access_token), "refresh": str(refresh)}
+def _with_session_cookie(response, user):
+    """Pone el JWT de acceso en la cookie HttpOnly (S12); nunca en el cuerpo de la respuesta."""
+    access = RefreshToken.for_user(user).access_token
+    response.set_cookie(
+        settings.AUTH_COOKIE_NAME, str(access),
+        max_age=int(settings.SIMPLE_JWT["ACCESS_TOKEN_LIFETIME"].total_seconds()),
+        httponly=True, secure=settings.AUTH_COOKIE_SECURE, samesite="Strict", path="/api/",
+    )
+    return response
 
 
 def _role_of(user) -> str:
@@ -59,12 +66,12 @@ class RegisterView(APIView):
             Profile.objects.create(user=user, role=Role.PLAYER)
             PlayerWallet.objects.create(user=user, balance=0, currency="USD")
 
-        return Response(
-            {
-                "user": {"id": user.id, "email": email, "role": Role.PLAYER.value},
-                "tokens": _tokens_for(user),
-            },
-            status=status.HTTP_201_CREATED,
+        return _with_session_cookie(
+            Response(
+                {"user": {"id": user.id, "email": email, "role": Role.PLAYER.value}},
+                status=status.HTTP_201_CREATED,
+            ),
+            user,
         )
 
 
@@ -82,12 +89,22 @@ class LoginView(APIView):
         user = authenticate(username=email, password=password)
         if user is None:
             return Response({"detail": "Credenciales inválidas."}, status=status.HTTP_401_UNAUTHORIZED)
-        return Response(
-            {
-                "user": {"id": user.id, "email": user.email or user.username, "role": _role_of(user)},
-                "tokens": _tokens_for(user),
-            }
+        return _with_session_cookie(
+            Response({"user": {"id": user.id, "email": user.email or user.username, "role": _role_of(user)}}),
+            user,
         )
+
+
+class LogoutView(APIView):
+    """Cierra la sesión del navegador borrando la cookie. Con la cookie presente exige
+    X-Requested-With, como cualquier petición que cambia algo (ver authentication.py)."""
+
+    permission_classes: list = []
+
+    def post(self, request):
+        response = Response(status=status.HTTP_204_NO_CONTENT)
+        response.delete_cookie(settings.AUTH_COOKIE_NAME, path="/api/", samesite="Strict")
+        return response
 
 
 class MeView(APIView):
