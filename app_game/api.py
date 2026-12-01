@@ -1,3 +1,4 @@
+import logging
 import os
 import uuid
 
@@ -91,6 +92,7 @@ from .services import (
 )
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
 
 # Campos de assets del juego que el master puede subir (whitelist).
 GAME_IMAGE_FIELDS = {
@@ -101,6 +103,18 @@ GAME_IMAGE_FIELDS = {
     "loading_image", "info_button", "reel_effect", "grid_frame", "home_button",
 }
 GAME_FILE_FIELDS = {"music_track", "background_video"}
+
+
+def _wallet_error_response(exc):
+    """502 genérico. El mensaje de WalletError lleva lo que respondió la billetera, cuya URL
+    configura el operador: devolverlo serviría para leer servicios internos (SSRF). El
+    detalle queda en el log y en WalletTransaction.last_error."""
+    logger.warning("Fallo de la billetera del operador: %s", exc)
+    return Response(
+        {"detail": "La billetera del operador no respondió correctamente. Inténtalo de nuevo.",
+         "code": "wallet_error"},
+        status=status.HTTP_502_BAD_GATEWAY,
+    )
 
 
 def _math_view(game, operator=None):
@@ -157,7 +171,7 @@ class SpinView(APIView):
                 status=status.HTTP_402_PAYMENT_REQUIRED,
             )
         except WalletError as exc:
-            return Response({"detail": f"Billetera del operador: {exc}"}, status=status.HTTP_502_BAD_GATEWAY)
+            return _wallet_error_response(exc)
         except (ValidationError, RTPConfigError) as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -565,7 +579,7 @@ class EmbedSpinView(APIView):
                 status=status.HTTP_402_PAYMENT_REQUIRED,
             )
         except WalletError as exc:
-            return Response({"detail": f"Billetera del operador: {exc}"}, status=status.HTTP_502_BAD_GATEWAY)
+            return _wallet_error_response(exc)
         except (ValidationError, RTPConfigError) as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
