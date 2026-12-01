@@ -67,6 +67,22 @@ class WaysWin:
         }
 
 
+def as_multiplier(value) -> Decimal:
+    """Multiplicador de premios como Decimal exacto (acepta int, str o Decimal)."""
+    return Decimal(str(value))
+
+
+def multiplier_str(value) -> str:
+    """Forma canónica para JSON: "2", "1.5" (sin ceros sobrantes ni notación E)."""
+    return format(as_multiplier(value).normalize(), "f")
+
+
+def multiplier_number(value):
+    """Para la respuesta al cliente: int si es entero (2), float si no (1.5)."""
+    m = as_multiplier(value)
+    return int(m) if m == m.to_integral_value() else float(m)
+
+
 @dataclass(frozen=True)
 class SpinOutcome:
     matrix: list[list[str]]     # filas x columnas (matrix[row][col])
@@ -83,7 +99,7 @@ class SpinOutcome:
     scatter_count: int = 0
     free_spins_triggered: bool = False
     free_spins_awarded: int = 0
-    win_multiplier: int = 1     # multiplicador aplicado a los premios de este tiro
+    win_multiplier: Decimal = Decimal(1)  # multiplicador aplicado a los premios de este tiro
     # Tope de premio (max win): si el premio del juego se recortó, `max_win_cap` es el
     # tope aplicado y `uncapped_base_win` lo que habría pagado sin él (0 = sin recorte).
     max_win_cap: int = 0
@@ -105,6 +121,10 @@ class SpinOutcome:
             data.append({"type": "DROP_JACKPOT", "amount": self.jackpot_win})
         if self.free_spins_triggered:
             data.append({"type": "FREE_SPINS", "scatters": self.scatter_count, "awarded": self.free_spins_awarded})
+        if self.win_multiplier != 1:
+            # Los premios de línea/ways van ANTES del multiplicador de la ronda; este
+            # marcador deja constancia de cuál se aplicó (auditoría y reintentos).
+            data.append({"type": "WIN_MULTIPLIER", "multiplier": multiplier_str(self.win_multiplier)})
         return data
 
 
@@ -123,7 +143,7 @@ class FreeSpinsSpec:
     scatter_symbols: frozenset  # símbolos que cuentan como scatter
     trigger_count: int          # nº de scatters para disparar la ronda
     spins_awarded: int          # tiros gratis otorgados por disparo
-    multiplier: int             # multiplicador de premios durante la ronda
+    multiplier: Decimal         # multiplicador de premios durante la ronda (p. ej. 1,5)
     retrigger: bool             # si juntar scatters durante la ronda añade más tiros
 
 
@@ -373,13 +393,14 @@ class SlotEngine:
         return ev
 
     # -- API pública ------------------------------------------------------- #
-    def spin(self, bet_amount: int, win_multiplier: int = 1) -> SpinOutcome:
+    def spin(self, bet_amount: int, win_multiplier=1) -> SpinOutcome:
         """
         Un tiro. `win_multiplier` multiplica los premios (se usa durante una ronda de
         tiradas gratis; en juego base es 1). No afecta a la apuesta ni al jackpot.
         """
         if bet_amount <= 0:
             raise ValueError("bet_amount debe ser > 0.")
+        win_multiplier = as_multiplier(win_multiplier)
         if win_multiplier < 1:
             raise ValueError("win_multiplier debe ser >= 1.")
 
@@ -408,7 +429,8 @@ class SlotEngine:
 
         # Multiplicador de la ronda de tiradas gratis (x1 en juego base).
         if win_multiplier > 1:
-            base_win *= win_multiplier
+            # Se trunca a unidades menores, como el resto de premios (a favor de la casa).
+            base_win = int(Decimal(base_win) * win_multiplier)
 
         # Tope de premio (max win): el premio del juego (líneas/ways, ya con el
         # multiplicador de la ronda) no supera `max_win_multiplier x apuesta`. El jackpot

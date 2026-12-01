@@ -32,7 +32,7 @@ from app_wallet_integration.wallet import (
 
 from django.db.models import F, Q
 
-from .engine import default_paylines, simulate_rtp
+from .engine import as_multiplier, default_paylines, multiplier_str, simulate_rtp
 from . import settlement
 from .mathspec import (
     active_spec,
@@ -85,7 +85,7 @@ def free_spins_precontext(game_session):
     fsr = (game_session.feature_state or {}).get("free_spins")
     if not fsr or fsr.get("remaining", 0) <= 0:
         return False, 1, None
-    return True, int(fsr.get("multiplier", 1)), _free_spins_bet(game_session, fsr)
+    return True, as_multiplier(fsr.get("multiplier", 1)), _free_spins_bet(game_session, fsr)
 
 
 def _free_spins_bet(game_session, fsr):
@@ -134,7 +134,7 @@ def free_spins_postupdate(game_session, engine, outcome, was_free):
     elif outcome.free_spins_triggered and fs:
         state["free_spins"] = {
             "remaining": fs.spins_awarded,
-            "multiplier": fs.multiplier,
+            "multiplier": multiplier_str(fs.multiplier),  # JSON: "1.5"
             # Apuesta y moneda de la tirada que ACTIVA la ronda: todas sus tiradas gratis
             # (incluidos los retriggers) se juegan con ellas. Ver free_spins_precontext.
             "bet_amount": outcome.bet_amount,
@@ -285,11 +285,14 @@ class RecordedOutcome:
 
     @property
     def win_multiplier(self):
-        # Los premios de línea/ways se guardan antes del multiplicador de la ronda.
+        marker = self._marker("WIN_MULTIPLIER")
+        if marker is not None:
+            return as_multiplier(marker["multiplier"])
+        # Tiradas anteriores al marcador: se deduce de los importes (solo enteros).
         game_wins = sum(w.get("amount", 0) for w in self.winning_lines if "type" not in w)
         if game_wins and not self.max_win_capped and self.base_win % game_wins == 0:
-            return max(1, self.base_win // game_wins)
-        return 1
+            return as_multiplier(max(1, self.base_win // game_wins))
+        return as_multiplier(1)
 
     def winning_lines_json(self):
         return list(self.winning_lines)

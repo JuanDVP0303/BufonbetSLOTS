@@ -27,7 +27,7 @@ from django.utils import timezone
 from app_rtp.models import RTPChangeAudit, RTPConfiguration
 from app_rtp.services import RTPConfigError, get_active_rtp_config
 
-from .engine import FreeSpinsSpec, JackpotSpec, SlotEngine
+from .engine import FreeSpinsSpec, JackpotSpec, SlotEngine, as_multiplier, multiplier_str
 from .models import (
     DropJackpot,
     FreeSpinsFeature,
@@ -62,7 +62,9 @@ def live_spec(game, math_version):
         free_spins = {
             "trigger_count": fs.trigger_scatter_count,
             "spins_awarded": fs.spins_awarded,
-            "multiplier": int(fs.multiplier),  # el motor trabaja con enteros (ver S17)
+            # Exacto ("1.5"): antes se guardaba int() y un 1,5 pagaba x1 (S17). Las fotos ya
+            # congeladas conservan su valor (la matemática jugada no cambia).
+            "multiplier": multiplier_str(fs.multiplier),
             "retrigger": fs.retrigger,
         }
     jackpot = None
@@ -111,7 +113,7 @@ def engine_from_spec(spec, *, rng=None, currency=None):
         free_spins = FreeSpinsSpec(
             is_active=True, scatter_symbols=frozenset(spec["scatters"]),
             trigger_count=fs["trigger_count"], spins_awarded=fs["spins_awarded"],
-            multiplier=fs["multiplier"], retrigger=fs["retrigger"],
+            multiplier=as_multiplier(fs["multiplier"]), retrigger=fs["retrigger"],
         )
     return SlotEngine(
         reels=spec["reels"],

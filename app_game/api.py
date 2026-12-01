@@ -30,6 +30,7 @@ from common.models import Currency
 from common.pagination import paginate
 from common.throttles import SpinSessionThrottle
 
+from .engine import multiplier_number
 from .geo import resolve_currency
 from .mathspec import display_spec
 from .settlement import session_spin_lock
@@ -271,7 +272,7 @@ def _spin_payload(outcome, currency, meta):
         "scatter_count": outcome.scatter_count,
         "free_spins_triggered": outcome.free_spins_triggered,
         "free_spins_awarded": outcome.free_spins_awarded,
-        "win_multiplier": outcome.win_multiplier,
+        "win_multiplier": multiplier_number(outcome.win_multiplier),
         "in_free_spins": meta.get("in_free_spins", False),
         "free_spins_remaining": meta.get("free_spins_remaining", 0),
         # Tiradas gratis OTORGADAS (bonus) que le quedan al jugador en este slot.
