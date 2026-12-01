@@ -245,32 +245,47 @@ const vp9 = v.canPlayType('video/webm; codecs="vp09.00.10.08"') !== "";
 ## 3. Especificación para el diseñador (para el encargo de Dulce Fiesta)
 
 **Formato técnico de todos los clips:**
-- 30 fps y sin audio dentro. Los sonidos se piden aparte, en `.ogg` y `.m4a` a 48 kHz.
-- **Con transparencia:** `.webm` VP9 con alfa **y** `.mov` HEVC con alfa (exportado con
-  "Preserve Alpha"). Además, el máster en ProRes 4444 o secuencia PNG.
-- **Sin transparencia:** `.mp4` H.264, perfil High.
+- 30 fps constantes y sin audio dentro. Los sonidos se piden aparte, en `.ogg` y `.m4a` a 48 kHz.
+- **Con transparencia, dos archivos por clip:**
+  - `.webm` VP9 con alfa (`yuva420p`), para Chrome, Firefox y Android.
+  - `.mov` HEVC con alfa marcado **`hvc1`** (el servidor rechaza `hev1`), para Safari e iPhone.
+    En Mac: Compressor, Final Cut o After Effects con "Preserve Alpha", o
+    `avconvert --preset PresetHEVCHighestQualityWithAlpha`.
+  - Además, el máster en ProRes 4444 o secuencia PNG.
+- **Sin transparencia:** `.mp4` H.264, perfil High, `yuv420p`, con *faststart*.
 - **Sin importes dentro:** el número lo dibuja el juego.
 - **Títulos** (BIG WIN, MEGA WIN, SUPER WIN, JACKPOT, TIRADAS GRATIS, TOTAL GANADO): en capa
   aparte o como PNG transparente, para poder traducirlos. Si van dentro del video, una versión
   por idioma.
-- **Zona central despejada** (unos 40 % × 20 % del cuadro) para el contador.
-- **Entrada y salida** de 0,5–1,5 s. **Bucle** de 2–3 s sin corte visible: el primer y el
-  último fotograma deben encajar.
-- **Peso máximo:** 2 MB por clip de celebración y 6 MB por fondo o transición.
+- **Zona central despejada** del 40 % × 20 % del cuadro (432×216 px en 1080×1080) para el contador.
+- **Entrada y salida** de 0,5–1,5 s. **Bucle** sin corte visible: el primer y el último
+  fotograma deben encajar. BIG → MEGA → SUPER se encadenan (la salida de un nivel da paso a la
+  entrada del siguiente).
 - Estilo y paleta del pack `DULCEFIESTA/`. Sin personajes ni marcas de terceros (ver la
   advertencia sobre `LOS SIMPSON/` en `ANALISIS_SLOT.md` §5).
+- **Límites que aplica el servidor** (`app_game/uploads.py`): 4 MB celebraciones y
+  anticipación, 10 MB pantallas completas, como mucho 1920×1080 (o 1080×1920) y 30 s. Lo que se
+  pide al diseñador queda por debajo, para que cargue rápido en móvil.
 
-**Lista por prioridad:**
+**Lista exacta (34 archivos obligatorios y 4 opcionales):**
 
-| # | Clip | Tamaño | Partes |
-|---|---|---|---|
-| 1 | BIG WIN / MEGA WIN / SUPER WIN: estallido de caramelos, rayos y lluvia de dulces, cada nivel más espectacular | 1080×1080 con transparencia | intro, loop y outro por nivel |
-| 2 | JACKPOT | 1080×1080 con transparencia | intro, loop y outro |
-| 3 | Entrada a free spins (cortina u ola de caramelo que acaba en un cuadro limpio) | 1920×1080 y 1080×1920 | 2–3 s |
-| 4 | Fondo de free spins | 1920×1080 y 1080×1920 | bucle de 10–15 s |
-| 5 | Salida de free spins y fondo del "TOTAL GANADO" | 1920×1080 y 1080×1920 | 2 s más bucle |
-| 6 | Fondo del juego base | 1920×1080 y 1080×1920 | bucle de 10–20 s |
-| 7 | Opcional: brillo de anticipación de una columna | unos 360×1080 con transparencia | bucle de 1–2 s |
+| # | Clip (código del panel) | Partes | Medida | Duración | Archivos | Peso pedido / límite |
+|---|---|---|---|---|---|---|
+| 1 | BIG WIN (`bigwin_big`): estallido de caramelos, rayos y lluvia de dulces | entrada, bucle, salida | 1080×1080, transparente | 0,5–1,5 s / 2–3 s / 0,5–1,5 s | `.webm` + `.mov` por parte (6) | ≤ 2 MB / 4 MB |
+| 2 | MEGA WIN (`bigwin_mega`), más intenso | igual | igual | igual | 6 | ≤ 2 MB / 4 MB |
+| 3 | SUPER WIN (`bigwin_super`), el más espectacular | igual | igual | igual | 6 | ≤ 2 MB / 4 MB |
+| 4 | JACKPOT (`jackpot`) | igual | igual | igual | 6 | ≤ 2 MB / 4 MB |
+| 5 | Entrada a free spins (`fs_intro`): cortina u ola de caramelo que acaba en un cuadro limpio | entrada (bucle opcional) | 1920×1080 y 1080×1920 | 2–3 s (bucle 2–3 s) | `.mp4` por medida (2, +2 opcionales) | ≤ 6 MB / 10 MB |
+| 6 | Fondo de free spins (`fs_background`) | bucle | 1920×1080 y 1080×1920 | 10–15 s | `.mp4` por medida (2) | ≤ 6 MB / 10 MB |
+| 7 | Salida de free spins (`fs_outro`) y fondo del "TOTAL GANADO" | entrada y bucle | 1920×1080 y 1080×1920 | 2 s y 2–3 s | `.mp4` por parte y medida (4) | ≤ 6 MB / 10 MB |
+| 8 | Fondo del juego base | bucle | 1920×1080 y 1080×1920 | 10–20 s | `.mp4` por medida (2) | ≤ 6 MB / 10 MB |
+| 9 | Opcional: brillo de anticipación de una columna (`anticipation`) | bucle | 360×1080, transparente | 1–2 s | `.webm` + `.mov` (2) | ≤ 1 MB / 4 MB |
+
+Nombres de archivo: `<código>_<parte>.webm|.mov` y `<código>_<parte>_<landscape|portrait>.mp4`
+(por ejemplo `bigwin_big_intro.mov`, `fs_background_loop_portrait.mp4`).
+
+Ojo: el fondo base vertical (fila 8) todavía no se puede subir: el casino solo tiene un campo
+`background_video` (pendiente de F2).
 
 **No pedir como video:** las animaciones de cada símbolo al ganar (serían 15 videos a la vez).
 Pedirlas como spritesheet o Spine, a 384×384 por fotograma, con 24–30 fotogramas en bucle
