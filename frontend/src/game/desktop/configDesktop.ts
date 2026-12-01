@@ -52,7 +52,7 @@ export const CONFIG_DESKTOP = {
   // controlsH = clamp(H * heightPct, minPx, maxPx). El resto de medidas de la fila
   // son fracciones de controlsH (× `k`, que solo baja de 1 si no cabe a lo ancho).
   controls: {
-    heightPct: 0.13,
+    heightPct: 0.12,
     minPx: 70,
     maxPx: 130,
     sidePct: 0.022, // margen lateral, fracción de W
@@ -88,9 +88,9 @@ export const CONFIG_DESKTOP = {
 
   // ---- Logo (arriba, centrado, montado sobre el borde superior del panel) ---
   logo: {
-    topPadPct: 0.04, // aire arriba, fracción de H
+    topPadPct: 0.014, // aire arriba, fracción de H (poco: el alto es para los rodillos)
     widthPct: 0.27, // ancho objetivo, fracción de W
-    maxHeightPct: 0.14, // tope de alto, fracción de H
+    maxHeightPct: 0.11, // tope de alto, fracción de H
     overPanelPct: 0.5, // fracción del logo que cae SOBRE el panel
     // Fracción del logo que puede invadir la fila superior de símbolos. 0 = el logo
     // se monta sobre una franja superior del panel y nunca tapa símbolos.
@@ -109,12 +109,12 @@ export const CONFIG_DESKTOP = {
     widthPct: 0.956, // ancho objetivo de las celdas, fracción de W
     cellAspectMax: 2.4, // ancho/alto máximo de celda
     cellAspectMin: 1.0, // ancho/alto mínimo (nunca más altas que anchas)
-    symbolScale: 1.08, // símbolo = "contain" en la celda × este factor
+    symbolScale: 1.15, // símbolo = "contain" en la celda × este factor (llena la celda)
   },
   // Panel por código detrás de los rodillos (reemplaza al marco ilustrado y a las
   // casillas oscuras): vidrio morado + borde fino brillante + divisores sutiles.
   panel: {
-    padPct: 0.014, // margen panel↔celdas, fracción de H
+    padPct: 0.02, // margen panel↔celdas, fracción de H (deja asomar al símbolo agrandado)
     radiusPct: 0.1, // radio de esquinas, fracción del alto de celda
     fillTop: "#4a1d8f",
     fillBottom: "#250b55",

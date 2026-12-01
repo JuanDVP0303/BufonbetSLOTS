@@ -131,7 +131,7 @@ export class Reel {
       this.strip.push(Phaser.Utils.Array.GetRandom(pool));
     }
 
-    const artRatio = this.symbolFx ? 0.82 : 0.9;
+    const artRatio = this.symbolFx ? 0.86 : 0.9;
     const artW = Math.round(this.size * artRatio);
     const artH = Math.round(this.cellH * artRatio);
     const fontSize = `${Math.round(Math.min(this.size, this.cellH) * 0.4)}px`;
@@ -199,7 +199,7 @@ export class Reel {
     this.size = size;
     this.cellH = cellH;
     this.container.setPosition(x, topY);
-    const artRatio = this.symbolFx ? 0.82 : 0.9;
+    const artRatio = this.symbolFx ? 0.86 : 0.9;
     const artW = Math.round(size * artRatio);
     const artH = Math.round(cellH * artRatio);
     const fontSize = Math.round(Math.min(size, cellH) * 0.4);
@@ -224,7 +224,7 @@ export class Reel {
 
   private setCell(cell: Cell, symbol: string, blur: boolean) {
     const texKey = `sym-${symbol}`;
-    const artRatio = this.symbolFx ? 0.82 : 0.9;
+    const artRatio = this.symbolFx ? 0.86 : 0.9;
     const artW = Math.round(this.size * artRatio);
     const artH = Math.round(this.cellH * artRatio);
     if (this.scene.textures.exists(texKey)) {
@@ -234,10 +234,12 @@ export class Reel {
       const heightFit = artH / src.height;
       const areaFit = artH / Math.sqrt(src.width * src.height);
       const maxFit = (this.cellH * 1.1) / src.height;
+      // Nunca más ancho que la columna: la máscara lo recortaría.
+      const widthCap = (this.size * 1.02) / src.width;
       const fitScale = this.symbolScale
         ? Math.min(this.size / src.width, this.cellH / src.height) * this.symbolScale
         : this.symbolFx
-          ? Math.min(Math.max(heightFit, areaFit), maxFit)
+          ? Math.min(Math.max(heightFit, areaFit), maxFit, widthCap)
           : Math.min(artW / src.width, artH / src.height);
       // Textura a dibujar: horneada (escritorio) y, girando rápido, su versión
       // desenfocada. `bakeScale` = px horneados por px del original.

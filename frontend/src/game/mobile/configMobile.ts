@@ -44,6 +44,8 @@ export const CONFIG_MOBILE = {
   // CORRECCIÓN 4 (punto 3): celdas VERTICALES en vez de cuadradas.
   grid: {
     cellAspectHW: 1.25, // alto/ancho de celda — 4:5 (ancho:alto) pedido = 1.25
+    // Tope si sobra alto (teléfonos altos): las filas crecen hasta aquí.
+    maxCellAspectHW: 1.36,
   },
 
   // CORRECCIÓN 4 (punto 0): el juego NO tiene compra de función ni doblar

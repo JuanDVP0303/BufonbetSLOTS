@@ -481,6 +481,20 @@ export class SlotScene extends Phaser.Scene {
   // winRowY, logoX/Y/MaxW/MaxH, barTop, footerH), así TODO el dibujado
   // existente (buildReels, drawPanel, drawWinPanel, buildControls, etc.)
   // sigue funcionando sin cambios — Fase 1 es solo estructura, no arte.
+  /** Alturas de las filas del pie móvil (GIRAR, apuesta, saldos, ronda) a escala `k`. */
+  private mobileFooterRows(k: number) {
+    const W = this.W;
+    const L = CONFIG_MOBILE.layout;
+    const spinR = ((W * L.spinDiameterPct) / 2) * k;
+    const btnR = Math.max((W * L.betBtnDiameterPct) / 2, 26 * designScaleFactor()) * k;
+    return { spinR, btnR, betRowH: btnR * 2, statH: W * L.featureHPct * k, legalH: W * L.legalRowHPct };
+  }
+
+  private mobileFooterFixedH(k: number): number {
+    const r = this.mobileFooterRows(k);
+    return r.spinR * 2 + r.betRowH + r.statH + r.legalH;
+  }
+
   private computeLayoutMobile() {
     const W = this.W;
     const H = this.H;
@@ -497,10 +511,9 @@ export class SlotScene extends Phaser.Scene {
     // con un respiro (padding) explícito ARRIBA y ABAJO del logo — pedido
     // explícito: logo más grande (franja +30%) y más separado de la rejilla
     // (padding inferior más grande que el superior).
-    const logoZoneH = H * Z.logoPct * 1.3;
+    const baseLogoZoneH = H * Z.logoPct * 1.3;
     const logoPadTop = Math.round(18 * scale);
-    const logoPadBottom = Math.round(34 * scale);
-    const headerH = safeTop + logoPadTop + logoZoneH + logoPadBottom;
+    const logoPadBottom = Math.round(24 * scale);
 
     // Margen lateral del marco — chico y FIJO en px REALES de pantalla (no
     // proporcional a la celda), reservado ANTES de medir el ancho de la
@@ -522,7 +535,27 @@ export class SlotScene extends Phaser.Scene {
     // `panelPad` — el marco jamás se corta.
     const maxGridW = W - this.panelPad * 2;
     this.size = Math.floor(Math.min(maxGridW / this.cols, 500));
-    this.cellH = Math.round(this.size * CONFIG_MOBILE.grid.cellAspectHW);
+
+    // Reparto del alto SIN franjas vacías. Los símbolos ya ocupan casi todo el ancho
+    // de su columna, así que en un teléfono alto el sobrante no puede ir solo a la
+    // rejilla (dejaría aire entre filas): va, por este orden, a filas algo más altas
+    // (con tope), a un logo más grande y al pie, cuyos controles crecen
+    // (buildControlsMobile) en vez de separarse.
+    const G = CONFIG_MOBILE.grid;
+    const baseCellH = this.size * G.cellAspectHW;
+    const panelGap = Math.round(14 * scale);
+    const footerMin = this.mobileFooterFixedH(1) + W * CONFIG_MOBILE.layout.gapMinPct * 5;
+    let spare =
+      H - (safeTop + logoPadTop + baseLogoZoneH + logoPadBottom) - this.rows * baseCellH -
+      this.panelPad - panelGap - footerMin - safeBottom;
+    spare = Math.max(0, spare);
+    const cellGrow = Math.min(spare * 0.3, this.rows * this.size * (G.maxCellAspectHW - G.cellAspectHW));
+    spare -= cellGrow;
+    const logoGrow = Math.min(spare * 0.35, baseLogoZoneH * 0.7);
+    const logoZoneH = baseLogoZoneH + logoGrow;
+    const headerH = safeTop + logoPadTop + logoZoneH + logoPadBottom;
+
+    this.cellH = Math.round(baseCellH + cellGrow / this.rows);
     this.gridW = this.size * this.cols;
     this.gridH = this.cellH * this.rows;
     this.gridX = (W - this.gridW) / 2;
@@ -536,7 +569,6 @@ export class SlotScene extends Phaser.Scene {
     // comprima un poco" = el footer pierde esos mismos px de alto disponible
     // (protegido igual por el piso `H*0.16` de más abajo).
     const frameBottom = this.gridY + this.gridH + this.panelPad;
-    const panelGap = Math.round(28 * scale);
     this.barTop = frameBottom + panelGap;
     this.footerH = Math.max(H * 0.16, H - this.barTop - safeBottom);
 
@@ -1413,13 +1445,11 @@ export class SlotScene extends Phaser.Scene {
     // (`gap`): es IMPOSIBLE que se solapen. Si sobra alto, ese espacio se
     // reparte entre los huecos (Corrección 6, punto 4).
     // ====================================================================//
-    const spinR = (W * L.spinDiameterPct) / 2; // 22-24% del ancho de PANTALLA
-    // CORRECCIÓN 4 (punto 5): −/+ con mínimo de 52px REALES de diámetro.
-    const btnR = Math.max((W * L.betBtnDiameterPct) / 2, 26 * designScaleFactor());
-    const betRowH = btnR * 2;
-    const statH = W * L.featureHPct; // mismo alto que la vieja fila CRÉDITO/APUESTA
-    const legalH = W * L.legalRowHPct;
     const gapMin = W * L.gapMinPct;
+    // Pie alto (teléfonos altos): los controles crecen hasta ×1.2 en vez de dejar
+    // huecos grandes entre filas.
+    const k = Phaser.Math.Clamp((barH - gapMin * 6) / this.mobileFooterFixedH(1), 1, 1.2);
+    const { spinR, btnR, betRowH, statH, legalH } = this.mobileFooterRows(k);
 
     const rowHeights = [spinR * 2, betRowH, statH, legalH];
     const totalFixed = rowHeights.reduce((a, b) => a + b, 0);
