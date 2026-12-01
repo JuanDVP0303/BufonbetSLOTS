@@ -9,6 +9,8 @@ puede inspeccionar y manipular todo lo que corra en su navegador.
 El "corazón matemático" (probabilidades -> RTP y volatilidad) vive en ReelStrip.
 Ese modelo es lo que un laboratorio (GLI, iTech Labs, BMM) debe certificar.
 """
+from dataclasses import dataclass
+
 from django.conf import settings
 from django.db import models
 
@@ -679,3 +681,96 @@ class FreeRoundGrant(BaseModel):
         if self.expires_at is not None and self.expires_at <= timezone.now():
             return False
         return True
+
+
+# --------------------------------------------------------------------------- #
+# Cinemáticas en video por casino (docs/PLAN_VIDEOS.md). Son OPCIONALES: si un  #
+# casino no tiene video para un momento (o no carga a tiempo), el cliente usa    #
+# la cinemática por código.                                                     #
+# --------------------------------------------------------------------------- #
+class VideoMoment(models.TextChoices):
+    BIGWIN_BIG = "bigwin_big", "BIG WIN"
+    BIGWIN_MEGA = "bigwin_mega", "MEGA WIN"
+    BIGWIN_SUPER = "bigwin_super", "SUPER WIN"
+    JACKPOT = "jackpot", "Jackpot"
+    FS_INTRO = "fs_intro", "Entrada a tiradas gratis"
+    FS_BACKGROUND = "fs_background", "Fondo de tiradas gratis"
+    FS_OUTRO = "fs_outro", "Salida de tiradas gratis"
+    ANTICIPATION = "anticipation", "Anticipación (columna)"
+
+
+class VideoPart(models.TextChoices):
+    """Partes en archivos separados: un bucle limpio sin saltos de `currentTime`."""
+
+    INTRO = "intro", "Entrada"
+    LOOP = "loop", "Bucle"
+    OUTRO = "outro", "Salida"
+
+
+class VideoCodec(models.TextChoices):
+    WEBM = "webm", "WebM VP9 con alfa (Chrome, Firefox, Android)"
+    HEVC = "hevc", "MOV HEVC con alfa (Safari, iPhone)"
+    MP4 = "mp4", "MP4 H.264"
+
+
+class VideoOrientation(models.TextChoices):
+    ANY = "any", "Ambas"
+    LANDSCAPE = "landscape", "Horizontal"
+    PORTRAIT = "portrait", "Vertical"
+
+
+@dataclass(frozen=True)
+class VideoMomentRule:
+    parts: tuple
+    transparent: bool  # con transparencia: WebM + HEVC; sin ella: MP4
+    max_bytes: int
+    orientations: tuple
+
+    @property
+    def codecs(self):
+        return ("webm", "hevc") if self.transparent else ("mp4",)
+
+
+_MB = 1024 * 1024
+_CELEBRATION = VideoMomentRule(("intro", "loop", "outro"), True, 4 * _MB, ("any",))
+_FULLSCREEN = ("any", "landscape", "portrait")
+VIDEO_MOMENT_RULES = {
+    VideoMoment.BIGWIN_BIG: _CELEBRATION,
+    VideoMoment.BIGWIN_MEGA: _CELEBRATION,
+    VideoMoment.BIGWIN_SUPER: _CELEBRATION,
+    VideoMoment.JACKPOT: _CELEBRATION,
+    VideoMoment.FS_INTRO: VideoMomentRule(("intro", "loop"), False, 10 * _MB, _FULLSCREEN),
+    VideoMoment.FS_BACKGROUND: VideoMomentRule(("loop",), False, 10 * _MB, _FULLSCREEN),
+    VideoMoment.FS_OUTRO: VideoMomentRule(("intro", "loop"), False, 10 * _MB, _FULLSCREEN),
+    VideoMoment.ANTICIPATION: VideoMomentRule(("loop",), True, 4 * _MB, ("any",)),
+}
+
+
+class GameVideo(BaseModel):
+    """Un archivo de una cinemática: (momento, parte, códec, orientación) de un casino."""
+
+    game = models.ForeignKey(Game, related_name="videos", on_delete=models.CASCADE)
+    moment = models.CharField(max_length=20, choices=VideoMoment.choices)
+    part = models.CharField(max_length=8, choices=VideoPart.choices)
+    codec = models.CharField(max_length=8, choices=VideoCodec.choices)
+    orientation = models.CharField(
+        max_length=10, choices=VideoOrientation.choices, default=VideoOrientation.ANY
+    )
+    file = models.FileField(upload_to="themes/video/")
+    size_bytes = models.PositiveIntegerField()
+    # Leídos de la cabecera al subir (app_game/uploads.py); nulos si el archivo no los trae.
+    width = models.PositiveSmallIntegerField(null=True, blank=True)
+    height = models.PositiveSmallIntegerField(null=True, blank=True)
+    duration_ms = models.PositiveIntegerField(null=True, blank=True)
+
+    class Meta:
+        db_table = "game_video"
+        ordering = ["moment", "part", "orientation", "codec"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["game", "moment", "part", "codec", "orientation"], name="uniq_game_video_slot"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.game.slug} {self.moment}/{self.part}/{self.orientation}.{self.codec}"
