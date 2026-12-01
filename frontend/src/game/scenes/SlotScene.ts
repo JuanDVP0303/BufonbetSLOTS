@@ -3229,7 +3229,9 @@ export class SlotScene extends Phaser.Scene {
   // Resalta las líneas/ways ganadoras UNA A LA VEZ (si hay varias) para que se
   // puedan leer, en vez de amontonarlas todas de golpe.
   private cycleWinLines(resp: SpinResponse) {
-    const wins = resp.winning_lines;
+    // winning_lines también trae marcadores sin símbolo (FREE_SPINS, DROP_JACKPOT,
+    // MAX_WIN_CAP, WIN_MULTIPLIER): winColorFor(undefined) rompería la animación.
+    const wins = resp.winning_lines.filter((w) => w.kind === "LINE" || w.kind === "WAY");
     if (!wins.length) return;
     const stepMs = this.turbo ? 220 : wins.length > 1 ? 700 : 1400;
     let i = 0;

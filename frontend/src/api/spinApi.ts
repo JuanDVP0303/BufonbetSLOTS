@@ -1,5 +1,7 @@
 // Cliente de la API de spin del backend Django.
 
+/** Premio de línea o de ways. `winning_lines` también puede traer marcadores
+ *  `{type: "FREE_SPINS" | "DROP_JACKPOT" | "MAX_WIN_CAP" | "WIN_MULTIPLIER"}` sin `kind`. */
 export interface WinLine {
   kind: "LINE" | "WAY";
   symbol: string;
