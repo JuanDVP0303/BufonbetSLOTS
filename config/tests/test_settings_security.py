@@ -45,3 +45,28 @@ def test_development_still_starts_without_secret_key():
     proc = _import_settings("config.settings.development")
     assert proc.returncode == 0, proc.stderr
     assert "KEY=" in proc.stdout and proc.stdout.strip() != "KEY="
+
+
+def _import_with_hosts(hosts):
+    env = {k: v for k, v in os.environ.items() if k not in ("DJANGO_SETTINGS_MODULE",)}
+    env.update(DJANGO_SKIP_DOTENV="1", PYTHONDONTWRITEBYTECODE="1", DJANGO_SECRET_KEY=REAL_KEY,
+               DJANGO_ALLOWED_HOSTS=hosts)
+    code = "import config.settings.production as s; print('HOSTS=' + ','.join(s.ALLOWED_HOSTS))"
+    return subprocess.run(
+        [sys.executable, "-c", code], cwd=BASE_DIR, env=env, capture_output=True, text=True, timeout=60
+    )
+
+
+@pytest.mark.parametrize("hosts", ["*", "motorprueba.gangabet.mx,*"])
+def test_production_refuses_wildcard_allowed_hosts(hosts):
+    """Con ALLOWED_HOSTS=* Django acepta cualquier cabecera Host (envenenamiento de enlaces
+    absolutos, p. ej. la embed_url que se construye con el host de la petición)."""
+    proc = _import_with_hosts(hosts)
+    assert proc.returncode != 0, proc.stdout
+    assert "DJANGO_ALLOWED_HOSTS" in proc.stderr
+
+
+def test_production_accepts_explicit_hosts():
+    proc = _import_with_hosts("motorprueba.gangabet.mx")
+    assert proc.returncode == 0, proc.stderr
+    assert "HOSTS=motorprueba.gangabet.mx" in proc.stdout

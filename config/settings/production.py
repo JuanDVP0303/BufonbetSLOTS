@@ -13,6 +13,14 @@ if SECRET_KEY in ("", "unsafe-dev-key-CHANGE-ME"):  # noqa: F405
         "propia de este entorno (p. ej. python -c 'import secrets; print(secrets.token_urlsafe(64))')."
     )
 
+# Hosts explícitos: con "*" Django acepta cualquier cabecera Host, y la embed_url se
+# construye con el host de la petición (app_game/api.py, _public_origin).
+if not ALLOWED_HOSTS or "*" in ALLOWED_HOSTS:  # noqa: F405
+    raise ImproperlyConfigured(
+        "DJANGO_ALLOWED_HOSTS es obligatoria en producción y no puede contener '*': "
+        "lista los dominios reales (p. ej. motorprueba.gangabet.mx)."
+    )
+
 # El admin de Django no tiene límite de intentos en su login: apagado salvo que se pida.
 ADMIN_ENABLED = env.bool("DJANGO_ADMIN_ENABLED", default=False)  # noqa: F405
 
