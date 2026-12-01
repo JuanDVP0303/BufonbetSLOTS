@@ -33,6 +33,7 @@ from common.throttles import SpinSessionThrottle
 from .geo import resolve_currency
 from .mathspec import display_spec
 from .settlement import session_spin_lock
+from .uploads import UploadRejected, check_audio, check_background_video, check_image, stored_name
 from .models import BackgroundType, FreeRoundGrant, Game, GameSession, OperatorGame, Spin, Symbol
 from .serializers import (
     ApiKeyCreateSerializer,
@@ -841,7 +842,18 @@ class GameAssetView(APIView):
         file = request.FILES.get("file") or request.FILES.get("image")
         if not file:
             return Response({"detail": "Falta el archivo 'file'."}, status=status.HTTP_400_BAD_REQUEST)
-        getattr(game, field).save(file.name, file, save=True)
+        # El tipo lo decide el contenido y el nombre en disco lo pone el servidor: /media/
+        # se sirve desde el dominio del juego (ver app_game/uploads.py).
+        try:
+            if field == "background_video":
+                ext = check_background_video(file)
+            elif field == "music_track":
+                ext = check_audio(file)
+            else:
+                ext = check_image(file)
+        except UploadRejected as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        getattr(game, field).save(stored_name(game.slug, field, ext=ext), file, save=True)
         # Al subir un fondo, activa el tipo correcto para que se use al vuelo sin que el
         # master tenga que tocar el selector "tipo de fondo" (fuente de confusión).
         if field == "background_video" and game.background_type != BackgroundType.VIDEO:
