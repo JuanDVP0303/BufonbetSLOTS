@@ -1,6 +1,5 @@
-import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { embedSpin, embedState } from "../api/embed";
+import { useEffect, useRef, useState } from "react";
+import { embedExchange, embedSpin, embedState } from "../api/embed";
 import { Paytable, Theme } from "../api/play";
 import SlotGameCanvas from "../components/SlotGameCanvas";
 import { PaytableModal } from "../components/PaytableModal";
@@ -9,13 +8,49 @@ import type { SpinResponse } from "../api/spinApi";
 
 /**
  * Página del IFRAME (modo proveedor). El operador embebe:
- *   <iframe src="https://<proveedor>/embed?t=<session_token>">
- * Aquí NO hay login ni navegación: la sesión sale del token, el juego se autocarga
- * desde /embed/state y tira por /embed/spin. Pantalla completa.
+ *   <iframe src="https://<proveedor>/embed?t=<token de lanzamiento>">
+ * Aquí NO hay login ni navegación. El token de la URL es de LANZAMIENTO (un solo uso):
+ * se quita de la URL al instante y se canjea por el de JUEGO, que vive en memoria (y en
+ * sessionStorage, solo para sobrevivir a una recarga del iframe). Luego el juego se
+ * autocarga desde /embed/state y tira por /embed/spin. Pantalla completa.
  */
+const PLAY_TOKEN_KEY = "slot_embed_play_token";
+
+/** Lee el token de lanzamiento de la URL y lo borra de ella (y del historial). Se captura
+ *  una sola vez por carga de la página: en desarrollo React renderiza dos veces y el
+ *  segundo render ya encontraría la URL limpia. */
+let capturedLaunchToken: string | null = null;
+function takeLaunchToken(): string {
+  if (capturedLaunchToken !== null) return capturedLaunchToken;
+  const params = new URLSearchParams(window.location.search);
+  const token = params.get("t") || params.get("token") || "";
+  if (token) {
+    params.delete("t");
+    params.delete("token");
+    const rest = params.toString();
+    window.history.replaceState(null, "", window.location.pathname + (rest ? `?${rest}` : ""));
+  }
+  capturedLaunchToken = token;
+  return token;
+}
+
+/** Un canje por token aunque el efecto se ejecute dos veces (StrictMode en desarrollo). */
+const exchanges = new Map<string, Promise<string>>();
+function exchangeOnce(launch: string): Promise<string> {
+  let p = exchanges.get(launch);
+  if (!p) {
+    p = embedExchange(launch).then((r) => {
+      sessionStorage.setItem(PLAY_TOKEN_KEY, r.session_token);
+      return r.session_token;
+    });
+    exchanges.set(launch, p);
+  }
+  return p;
+}
+
 export default function EmbedPage() {
-  const [params] = useSearchParams();
-  const sessionToken = params.get("t") || params.get("token") || "";
+  const launchToken = useRef(takeLaunchToken());
+  const [sessionToken, setSessionToken] = useState("");
 
   const [ready, setReady] = useState(false);
   const [theme, setTheme] = useState<Theme | null>(null);
@@ -34,14 +69,29 @@ export default function EmbedPage() {
   const [lowBalance, setLowBalance] = useState(false);
 
   useEffect(() => {
-    if (!sessionToken) {
-      setError("Falta el token de sesión en la URL del iframe.");
-      return;
-    }
     let active = true;
     async function boot() {
       try {
-        const r = await embedState(sessionToken);
+        let token = "";
+        const launch = launchToken.current;
+        if (launch) {
+          try {
+            token = await exchangeOnce(launch);
+          } catch (err) {
+            // Token ya canjeado (recarga del iframe con la misma URL): vale el guardado.
+            token = sessionStorage.getItem(PLAY_TOKEN_KEY) || "";
+            if (!token) throw err;
+          }
+        } else {
+          token = sessionStorage.getItem(PLAY_TOKEN_KEY) || "";
+        }
+        if (!token) {
+          if (active) setError("Falta el token de sesión en la URL del iframe.");
+          return;
+        }
+        if (!active) return;
+        setSessionToken(token);
+        const r = await embedState(token);
         if (!active) return;
         setTheme(r.theme);
         setGrid(r.grid);
@@ -59,7 +109,7 @@ export default function EmbedPage() {
     }
     boot();
     return () => { active = false; };
-  }, [sessionToken]);
+  }, []);
 
   const spin = async (amount: number): Promise<SpinResponse> => {
     const r = await embedSpin(sessionToken, amount);

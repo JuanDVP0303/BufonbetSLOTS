@@ -2,6 +2,7 @@ from django.urls import path
 
 from .api import (
     CurrenciesView,
+    EmbedSessionView,
     EmbedSpinView,
     EmbedStateView,
     GameAssetView,
@@ -47,6 +48,7 @@ urlpatterns = [
     path("provider/games/", ProviderGamesView.as_view(), name="provider-games"),
     path("provider/launch/", ProviderLaunchView.as_view(), name="provider-launch"),
     path("provider/free-rounds/", ProviderFreeRoundsView.as_view(), name="provider-free-rounds"),
+    path("embed/session/", EmbedSessionView.as_view(), name="embed-session"),
     path("embed/state/", EmbedStateView.as_view(), name="embed-state"),
     path("embed/spin/", EmbedSpinView.as_view(), name="embed-spin"),
     path("games/", GamesLobbyView.as_view(), name="games-lobby"),

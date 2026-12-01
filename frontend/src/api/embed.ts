@@ -20,6 +20,14 @@ export interface EmbedState {
   paytable: Paytable;
 }
 
+/** Canjea el token de LANZAMIENTO de la URL (?t=, un solo uso, ~10 min) por el de JUEGO. */
+export const embedExchange = (launchToken: string) =>
+  apiFetch<{ session_token: string; expires_in: number }>("/embed/session/", {
+    method: "POST",
+    body: {},
+    token: launchToken,
+  });
+
 export const embedState = (sessionToken: string) =>
   apiFetch<EmbedState>("/embed/state/", { token: sessionToken });
 

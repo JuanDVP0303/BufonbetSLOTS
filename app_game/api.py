@@ -23,7 +23,7 @@ from app_wallet_integration.fx import convert_currency_totals
 from app_wallet_integration.models import Operator, PlayerSession, WalletMode
 from app_wallet_integration.permissions import HasOperatorApiKey, HasSessionToken
 from app_wallet_integration.services import generate_api_key
-from app_wallet_integration.tokens import make_session_token
+from app_wallet_integration.tokens import consume_launch_token, launch_ttl, make_launch_token, make_session_token
 from app_wallet_integration.wallet import is_secret_env_ref, resolve_wallet_secret
 from app_wallet_integration.wallet import InsufficientWalletFunds, WalletError
 from common.models import Currency
@@ -223,7 +223,9 @@ class ProviderLaunchView(APIView):
         }
         cur = Currency.objects.filter(code=currency).first()
         spec, grid, win_mode = _math_view(game, operator=request.operator)
-        token = make_session_token(session)
+        # Token de LANZAMIENTO (S9): corto y de un solo uso; el iframe lo canjea en
+        # /embed/session/ por el de juego y lo borra de la URL.
+        token = make_launch_token(session)
         # Base del embed: si es ruta relativa (p. ej. "/embed"), se resuelve contra el
         # host:puerto de esta petición → el iframe sale del mismo origen donde vive la app
         # (dinámico, respeta X-Forwarded-Host/Port). Si es absoluta, se usa tal cual.
@@ -236,6 +238,8 @@ class ProviderLaunchView(APIView):
                 # Token para el IFRAME: el operador lo pasa a la URL del embed; el
                 # navegador tira con este token, no con la API key del operador.
                 "session_token": token,
+                # Segundos para cargar el iframe antes de que el token caduque.
+                "expires_in": int(launch_ttl().total_seconds()),
                 # URL lista para incrustar: <iframe src="embed_url">. El operador no
                 # necesita construir nada, solo ponerla en un iframe.
                 "embed_url": f"{embed_base}?t={token}",
@@ -480,6 +484,37 @@ class MasterFreeRoundsView(APIView):
         except ValidationError as exc:
             return Response({"detail": "; ".join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(_grant_row(grant), status=status.HTTP_201_CREATED)
+
+
+class EmbedSessionView(APIView):
+    """
+    POST /api/v1/embed/session/  (iframe)
+
+    Canjea el token de LANZAMIENTO (el de la URL del iframe, en Authorization: Bearer) por
+    el de JUEGO, que el iframe guarda en memoria. Cada token de lanzamiento se canjea UNA
+    sola vez: si se filtra la URL (historial, logs), ya no sirve.
+    """
+
+    authentication_classes = []
+    permission_classes = []  # la credencial es el propio token de lanzamiento
+
+    def post(self, request):
+        parts = request.META.get("HTTP_AUTHORIZATION", "").split(None, 1)
+        gs_id = None
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            gs_id = consume_launch_token(parts[1].strip())
+        session = GameSession.objects.filter(id=gs_id, is_open=True).first() if gs_id else None
+        if session is None:
+            return Response(
+                {"detail": "El enlace del juego no es válido, caducó o ya se usó. "
+                           "Vuelve a abrir el juego desde el casino.",
+                 "code": "launch_token_invalid"},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        return Response({
+            "session_token": make_session_token(session),
+            "expires_in": int(settings.EMBED_SESSION_TOKEN_LIFETIME.total_seconds()),
+        })
 
 
 class EmbedStateView(APIView):

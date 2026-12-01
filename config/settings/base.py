@@ -165,6 +165,8 @@ CORS_ALLOW_HEADERS = list(default_cors_headers) + ["x-operator-key"]
 
 # Duración del session token del iframe (modo proveedor).
 EMBED_SESSION_TOKEN_LIFETIME = timedelta(hours=8)
+# Token de la URL del iframe (S9): de un solo uso y con poco margen para cargar el iframe.
+EMBED_LAUNCH_TOKEN_TTL = timedelta(minutes=10)
 # Base pública del iframe del juego. El launch devuelve <EMBED_BASE_URL>?t=<token>
 # listo para incrustar. Dos formas:
 #  - RUTA RELATIVA (recomendado si el frontend se sirve en el MISMO origen que la API),

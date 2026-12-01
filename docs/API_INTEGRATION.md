@@ -128,6 +128,7 @@ Tu backend abre una sesión de juego para uno de tus jugadores y recibe el
 {
   "game_session": "e2b1...uuid",
   "session_token": "eyJhbGciOi...",
+  "expires_in": 600,
   "embed_url": "https://<proveedor>/embed?t=eyJhbGciOi...",
   "game": "a-todo-gas",
   "grid": { "cols": 5, "rows": 3 },
@@ -154,6 +155,12 @@ Lo único que necesitas para mostrar el juego es **`embed_url`**:
 El iframe se autocarga: lee el token de la URL, pide su estado y renderiza el juego.
 No tienes que hacer nada más del lado del navegador.
 
+> **El token de `embed_url` es de un solo uso y caduca en `expires_in` segundos (10 min).**
+> Carga el iframe nada más pedir el `launch` y pide un `launch` nuevo cada vez que muestres
+> el juego (no guardes ni reutilices la URL). El iframe lo canjea al cargar por un token de
+> juego que vive solo en su memoria y lo borra de la URL: si la URL se filtra (historial,
+> logs), ya no sirve.
+
 **Errores:**
 
 | Código | Motivo |
@@ -167,11 +174,13 @@ No tienes que hacer nada más del lado del navegador.
 ### 4.3 El iframe (referencia)
 
 Estos endpoints los usa **el iframe** automáticamente; los documentamos para que
-entiendas el flujo. Usan el **session token** (no la API key):
+entiendas el flujo. Nunca usan la API key:
 
-```
-Authorization: Bearer <session_token>
-```
+- `POST /embed/session/` con `Authorization: Bearer <token de la URL>` → canjea el token de
+  lanzamiento (una sola vez) por el token de juego: `{ "session_token", "expires_in" }`.
+  Un token ya canjeado o caducado devuelve 401 (`launch_token_invalid`).
+
+Los dos siguientes llevan `Authorization: Bearer <token de juego>`; el de la URL no sirve:
 
 - `GET /embed/state/` → tema, rejilla, apuestas, paytable y saldo actual.
 - `POST /embed/spin/` con body `{ "bet_amount": 100 }` → ejecuta un tiro.
