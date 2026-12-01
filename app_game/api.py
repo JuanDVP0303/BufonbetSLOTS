@@ -1,5 +1,4 @@
 import logging
-import os
 import uuid
 
 from django.conf import settings
@@ -25,7 +24,7 @@ from app_wallet_integration.models import Operator, PlayerSession, WalletMode
 from app_wallet_integration.permissions import HasOperatorApiKey, HasSessionToken
 from app_wallet_integration.services import generate_api_key
 from app_wallet_integration.tokens import make_session_token
-from app_wallet_integration.wallet import resolve_wallet_secret
+from app_wallet_integration.wallet import is_secret_env_ref, resolve_wallet_secret
 from app_wallet_integration.wallet import InsufficientWalletFunds, WalletError
 from common.models import Currency
 from common.pagination import paginate
@@ -1176,7 +1175,7 @@ def _webhook_secret_status(operator):
     return {
         "ref": ref,
         # ¿El ref es el NOMBRE de una env var definida en el servidor? (camino seguro)
-        "is_env_var": bool(ref) and ref in os.environ,
+        "is_env_var": is_secret_env_ref(ref),
         "configured": bool(secret),
         "secret": secret or "",
         "wallet_mode": operator.wallet_mode,

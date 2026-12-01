@@ -3,6 +3,7 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from app_wallet_integration.urlsafety import UnsafeWalletUrl, check_wallet_url
+from app_wallet_integration.wallet import looks_like_env_name, secret_env_prefix
 
 
 class SpinRequestSerializer(serializers.Serializer):
@@ -244,6 +245,17 @@ class WebhookSecretRefSerializer(serializers.Serializer):
     ref = serializers.CharField(
         max_length=200, required=False, allow_blank=True, default="", trim_whitespace=True
     )
+
+    def validate_ref(self, value):
+        # Un nombre de variable de entorno solo vale con el prefijo permitido: el valor
+        # resuelto se enseña en el panel (ver resolve_wallet_secret).
+        prefix = secret_env_prefix()
+        if looks_like_env_name(value) and not value.startswith(prefix):
+            raise serializers.ValidationError(
+                f"Las variables de entorno para el secreto deben empezar por {prefix} "
+                f"(p. ej. {prefix}WEBHOOK_SECRET). Si es un secreto literal, usa minúsculas o símbolos."
+            )
+        return value
 
 
 class WalletConfigSerializer(serializers.Serializer):

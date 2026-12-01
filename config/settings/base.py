@@ -201,6 +201,10 @@ _validate_embed_base_url(EMBED_BASE_URL)
 # Permite que la URL de la billetera seamless apunte a hosts internos (127.0.0.1, red
 # privada). SOLO para probar en local contra una billetera de mentira: abre la puerta a SSRF.
 WALLET_ALLOW_PRIVATE_HOSTS = env.bool("WALLET_ALLOW_PRIVATE_HOSTS", default=False)
+# Prefijo obligatorio de las variables de entorno que guardan secretos HMAC de operadores
+# (webhook_hmac_secret_ref). El valor resuelto se enseña en el panel: sin prefijo se podría
+# leer cualquier variable del servidor (DJANGO_SECRET_KEY, DATABASE_URL...).
+WALLET_SECRET_ENV_PREFIX = env.str("WALLET_SECRET_ENV_PREFIX", default="SLOTFORGE_")
 # Saldo inicial DEMO (unidades mayores) que se da al jugador del iframe en fun-money.
 DEMO_START_BALANCE_UNITS = env.int("DEMO_START_BALANCE_UNITS", default=10_000)
 

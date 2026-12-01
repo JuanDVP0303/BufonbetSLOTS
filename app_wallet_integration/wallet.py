@@ -22,8 +22,11 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import urllib.error
 import urllib.request
+
+from django.conf import settings
 
 from .models import WalletMode
 from .urlsafety import UnsafeWalletUrl, check_wallet_url
@@ -128,17 +131,38 @@ class HttpWalletClient(BaseWalletClient):
         return self._post("rollback", **kw)
 
 
+_ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
+
+
+def secret_env_prefix():
+    return getattr(settings, "WALLET_SECRET_ENV_PREFIX", "SLOTFORGE_")
+
+
+def looks_like_env_name(ref):
+    return bool(_ENV_NAME.match(ref or ""))
+
+
+def is_secret_env_ref(ref):
+    """¿`ref` es el nombre de una variable de entorno que SÍ se puede leer como secreto?
+
+    Solo las que llevan el prefijo (por defecto "SLOTFORGE_"): el valor resuelto se enseña
+    en el panel, así que con cualquier nombre se podría leer DJANGO_SECRET_KEY o
+    DATABASE_URL del servidor."""
+    prefix = secret_env_prefix()
+    return bool(prefix) and looks_like_env_name(ref) and ref.startswith(prefix) and ref in os.environ
+
+
 def resolve_wallet_secret(operator):
     """
     Secreto HMAC del operador. `webhook_hmac_secret_ref` es preferentemente el NOMBRE
-    de una variable de entorno que contiene el secreto (no se guarda el valor en la
-    BD). Como comodidad de demo, si no existe esa env var se usa el propio valor como
+    de una variable de entorno con el prefijo de WALLET_SECRET_ENV_PREFIX que contiene el
+    secreto (no se guarda el valor en la BD). Si no lo es, se usa el propio texto como
     secreto literal.
     """
     ref = (operator.webhook_hmac_secret_ref or "").strip()
     if not ref:
         return None
-    return os.environ.get(ref) or ref
+    return os.environ[ref] if is_secret_env_ref(ref) else ref
 
 
 def get_wallet_client(operator):

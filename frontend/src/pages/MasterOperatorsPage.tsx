@@ -616,7 +616,7 @@ export default function MasterOperatorsPage() {
                       <span>Referencia del secreto (nombre de variable de entorno, recomendado)</span>
                       <input
                         type="text"
-                        placeholder="p. ej. SLOTFORGE_WEBHOOK_SECRET"
+                        placeholder="p. ej. SLOTFORGE_WEBHOOK_SECRET (debe empezar por SLOTFORGE_)"
                         value={secretRef}
                         onChange={(e) => setSecretRef(e.target.value)}
                         autoCapitalize="off"
