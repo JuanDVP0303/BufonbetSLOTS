@@ -84,3 +84,14 @@ def test_reference_verifier_accepts_fresh_and_rejects_tampered_or_old(captured_c
     # La firma antigua (solo el body, sin marca de tiempo) ya no vale.
     old_style = hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
     assert not verify_signature(SECRET, old_style, body)
+
+
+def test_legacy_switch_keeps_old_format_until_operator_migrates(settings):
+    """Transición: con WALLET_LEGACY_SIGNATURE se firma como antes (HMAC del body), para no
+    romper a un operador que aún verifica el formato antiguo. Por defecto, apagado."""
+    from app_wallet_integration.wallet import signature_header
+
+    body = b'{"amount":10}'
+    assert signature_header(SECRET.encode(), body).startswith("t=")
+    settings.WALLET_LEGACY_SIGNATURE = True
+    assert signature_header(SECRET.encode(), body) == hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()

@@ -208,6 +208,9 @@ WALLET_ALLOW_PRIVATE_HOSTS = env.bool("WALLET_ALLOW_PRIVATE_HOSTS", default=Fals
 # (webhook_hmac_secret_ref). El valor resuelto se enseña en el panel: sin prefijo se podría
 # leer cualquier variable del servidor (DJANGO_SECRET_KEY, DATABASE_URL...).
 WALLET_SECRET_ENV_PREFIX = env.str("WALLET_SECRET_ENV_PREFIX", default="SLOTFORGE_")
+# Transición: firma HMAC antigua (sin marca de tiempo) para operadores que aún no
+# verifican "t=...,v1=...". Desactivar en cuanto migren: la antigua permite reenvíos.
+WALLET_LEGACY_SIGNATURE = env.bool("WALLET_LEGACY_SIGNATURE", default=False)
 # Saldo inicial DEMO (unidades mayores) que se da al jugador del iframe en fun-money.
 DEMO_START_BALANCE_UNITS = env.int("DEMO_START_BALANCE_UNITS", default=10_000)
 

@@ -80,6 +80,14 @@ def sign_body(secret: bytes, body: bytes, *, now=None) -> str:
     return f"t={ts},v1={_digest(secret, ts, body)}"
 
 
+def signature_header(secret: bytes, body: bytes) -> str:
+    """Firma que se envía. WALLET_LEGACY_SIGNATURE=1 vuelve al formato antiguo (HMAC del body,
+    sin marca de tiempo) SOLO mientras un operador migra su verificación: permite reenvíos."""
+    if getattr(settings, "WALLET_LEGACY_SIGNATURE", False):
+        return hmac.new(secret, body, hashlib.sha256).hexdigest()
+    return sign_body(secret, body)
+
+
 def verify_signature(secret, header: str, body: bytes, *, now=None,
                      tolerance=SIGNATURE_TOLERANCE_SECONDS) -> bool:
     """Verificación de referencia para el operador (la misma lógica que deben implementar):
@@ -131,7 +139,7 @@ class HttpWalletClient(BaseWalletClient):
         # Firma sobre "<marca de tiempo>.<body EXACTO>" (bytes, sin espacios): con la marca
         # de tiempo dentro, una petición capturada no se puede reenviar más tarde.
         body = json.dumps(payload, separators=(",", ":")).encode()
-        signature = sign_body(self.secret, body)
+        signature = signature_header(self.secret, body)
         url = f"{self.base}/slotforge/wallet/{action}/"
         try:
             check_wallet_url(url)  # otra vez aquí: la URL pudo guardarse antes o el DNS cambiar
