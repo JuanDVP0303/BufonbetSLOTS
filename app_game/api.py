@@ -33,8 +33,27 @@ from common.throttles import SpinSessionThrottle
 from .geo import resolve_currency
 from .mathspec import display_spec
 from .settlement import session_spin_lock
-from .uploads import UploadRejected, check_audio, check_background_video, check_image, stored_name
-from .models import BackgroundType, FreeRoundGrant, Game, GameSession, OperatorGame, Spin, Symbol
+from .uploads import (
+    UploadRejected,
+    check_audio,
+    check_background_video,
+    check_cinematic_video,
+    check_image,
+    stored_name,
+)
+from .models import (
+    VIDEO_MOMENT_RULES,
+    BackgroundType,
+    FreeRoundGrant,
+    Game,
+    GameSession,
+    GameVideo,
+    OperatorGame,
+    Spin,
+    Symbol,
+    VideoMoment,
+    VideoOrientation,
+)
 from .serializers import (
     ApiKeyCreateSerializer,
     EmbedSpinSerializer,
@@ -865,6 +884,115 @@ class GameAssetView(APIView):
             game.background_type = BackgroundType.IMAGE
             game.save(update_fields=["background_type"])
         return Response({"field": field, "url": getattr(game, field).url})
+
+
+def _video_row(video):
+    return {
+        "id": str(video.id),
+        "moment": video.moment,
+        "part": video.part,
+        "codec": video.codec,
+        "orientation": video.orientation,
+        "url": video.file.url,
+        "size_bytes": video.size_bytes,
+        "width": video.width,
+        "height": video.height,
+        "duration_ms": video.duration_ms,
+        "updated_at": video.updated_at.isoformat(),
+    }
+
+
+def _video_moments():
+    """Reglas por momento (partes, códecs, orientaciones, peso) para el panel del master."""
+    return {
+        moment: {
+            "label": VideoMoment(moment).label,
+            "parts": list(rule.parts),
+            "codecs": list(rule.codecs),
+            "orientations": list(rule.orientations),
+            "transparent": rule.transparent,
+            "max_bytes": rule.max_bytes,
+        }
+        for moment, rule in VIDEO_MOMENT_RULES.items()
+    }
+
+
+class MasterGameVideosView(APIView):
+    """
+    (Master) Videos OPCIONALES de las cinemáticas de un casino (docs/PLAN_VIDEOS.md).
+
+    GET  -> {"videos": [...], "moments": {reglas por momento}}
+    POST (multipart: moment, part, codec, orientation, file) -> crea (201) o sustituye (200)
+         el archivo de ese hueco. El archivo se valida por su contenido (app_game/uploads.py).
+    """
+
+    permission_classes = [IsMaster]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def get(self, request, slug):
+        game = get_object_or_404(Game, slug=slug)
+        return Response(
+            {"videos": [_video_row(v) for v in game.videos.all()], "moments": _video_moments()}
+        )
+
+    def post(self, request, slug):
+        game = get_object_or_404(Game, slug=slug)
+        moment = request.data.get("moment")
+        part = request.data.get("part")
+        codec = request.data.get("codec")
+        orientation = request.data.get("orientation") or VideoOrientation.ANY
+        file = request.FILES.get("file")
+        rule = VIDEO_MOMENT_RULES.get(moment)
+        error = None
+        if rule is None:
+            error = f"Momento no válido: {moment}."
+        elif part not in rule.parts:
+            error = f"El momento {moment} admite las partes: {', '.join(rule.parts)}."
+        elif codec not in rule.codecs:
+            error = f"El momento {moment} admite los códecs: {', '.join(rule.codecs)}."
+        elif orientation not in rule.orientations:
+            error = f"El momento {moment} admite las orientaciones: {', '.join(rule.orientations)}."
+        elif not file:
+            error = "Falta el archivo 'file'."
+        if error:
+            return Response({"detail": error}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            info, ext = check_cinematic_video(
+                file, codec=codec, transparent=rule.transparent, orientation=orientation,
+                max_bytes=rule.max_bytes,
+            )
+        except UploadRejected as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        slot = {"game": game, "moment": moment, "part": part, "codec": codec, "orientation": orientation}
+        with transaction.atomic():
+            video = GameVideo.objects.select_for_update().filter(**slot).first()
+            created = video is None
+            old_name = None if created else video.file.name
+            if created:
+                video = GameVideo(**slot)
+            video.file.save(stored_name(game.slug, moment, part, orientation, ext=ext), file, save=False)
+            video.size_bytes = file.size
+            video.width, video.height, video.duration_ms = info.width, info.height, info.duration_ms
+            video.save()
+            if old_name:
+                storage = video.file.storage
+                transaction.on_commit(lambda: storage.delete(old_name))
+        return Response(_video_row(video), status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
+
+class MasterGameVideoDetailView(APIView):
+    """(Master) DELETE: borra un video de cinemática y su archivo."""
+
+    permission_classes = [IsMaster]
+
+    def delete(self, request, slug, video_id):
+        video = get_object_or_404(GameVideo, id=video_id, game__slug=slug)
+        name, storage = video.file.name, video.file.storage
+        with transaction.atomic():
+            video.delete()
+            transaction.on_commit(lambda: storage.delete(name))
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class GameThemeView(APIView):

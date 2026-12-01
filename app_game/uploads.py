@@ -360,3 +360,49 @@ def check_background_video(file, *, max_bytes=MAX_BACKGROUND_VIDEO_BYTES):
     if info.container == "mp4" and info.codec in {"avc1", "avc3", "hvc1", "hev1", "av01"}:
         return "mp4"
     raise UploadRejected("Formato de video no permitido: usa WebM o MP4 (H.264).")
+
+
+# Códec de cinemática (VideoCodec) -> (extensiones aceptadas, extensión guardada).
+_CINEMATIC_EXTENSIONS = {"webm": ({"webm"}, "webm"), "hevc": ({"mov", "mp4"}, "mov"), "mp4": ({"mp4", "m4v"}, "mp4")}
+
+
+def check_cinematic_video(file, *, codec, transparent, orientation, max_bytes):
+    """
+    Clip de una cinemática (`GameVideo`). `codec` es lo que el master dice subir:
+      - "webm": WebM VP9; si el momento es transparente, con canal alfa.
+      - "hevc": MOV/MP4 con entrada `hvc1` (Safari no reproduce `hev1`).
+      - "mp4":  MP4 H.264.
+    Devuelve (VideoInfo, extensión con la que se guarda).
+    """
+    _check_size(file, max_bytes, "El video")
+    accepted, stored_ext = _CINEMATIC_EXTENSIONS[codec]
+    if _ext(file.name) not in accepted:
+        raise UploadRejected(f"Para {codec.upper()} el archivo tiene que ser .{' o .'.join(sorted(accepted))}.")
+    info = probe_video(file)
+    if codec == "webm":
+        if info.container != "webm" or info.codec != "vp9":
+            raise UploadRejected("El WebM tiene que ser VP9.")
+        if transparent and not info.alpha:
+            raise UploadRejected("El WebM no tiene canal alfa: este momento necesita transparencia.")
+    elif codec == "hevc":
+        if info.codec == "hev1":
+            raise UploadRejected("El HEVC está marcado como hev1 y Safari solo reproduce hvc1: vuelve a exportarlo.")
+        if info.container == "webm" or info.codec != "hvc1":
+            raise UploadRejected("El archivo no es HEVC (hvc1).")
+    elif info.container != "mp4" or info.codec not in {"avc1", "avc3"}:
+        raise UploadRejected("El MP4 tiene que ser H.264.")
+
+    if info.width and info.height:
+        long_side, short_side = max(info.width, info.height), min(info.width, info.height)
+        if long_side > MAX_VIDEO_LONG_SIDE or short_side > MAX_VIDEO_SHORT_SIDE:
+            raise UploadRejected(
+                f"El video mide {info.width}×{info.height}; el máximo es "
+                f"{MAX_VIDEO_LONG_SIDE}×{MAX_VIDEO_SHORT_SIDE} (o {MAX_VIDEO_SHORT_SIDE}×{MAX_VIDEO_LONG_SIDE})."
+            )
+        if orientation == "landscape" and info.width < info.height:
+            raise UploadRejected(f"Se esperaba un video horizontal y mide {info.width}×{info.height}.")
+        if orientation == "portrait" and info.width > info.height:
+            raise UploadRejected(f"Se esperaba un video vertical y mide {info.width}×{info.height}.")
+    if info.duration_ms and info.duration_ms > MAX_VIDEO_SECONDS * 1000:
+        raise UploadRejected(f"El video dura {info.duration_ms / 1000:.1f} s; el máximo es {MAX_VIDEO_SECONDS} s.")
+    return info, stored_ext

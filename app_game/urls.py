@@ -13,6 +13,8 @@ from .api import (
     GamesLobbyView,
     LaunchView,
     MasterFreeRoundsView,
+    MasterGameVideoDetailView,
+    MasterGameVideosView,
     MasterGamesView,
     MasterOperatorsReportView,
     MasterOperatorsView,
@@ -59,6 +61,12 @@ urlpatterns = [
     path("master/games/<slug:slug>/simulate/", GameSimulateView.as_view(), name="master-simulate"),
     path("master/games/<slug:slug>/theme/", GameThemeView.as_view(), name="game-theme"),
     path("master/games/<slug:slug>/asset/<str:field>/", GameAssetView.as_view(), name="game-asset"),
+    path("master/games/<slug:slug>/videos/", MasterGameVideosView.as_view(), name="game-videos"),
+    path(
+        "master/games/<slug:slug>/videos/<uuid:video_id>/",
+        MasterGameVideoDetailView.as_view(),
+        name="game-video-detail",
+    ),
     path(
         "master/games/<slug:slug>/symbols/<str:code>/asset/",
         SymbolAssetView.as_view(),
