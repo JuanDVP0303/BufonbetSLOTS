@@ -196,7 +196,7 @@ export function CinematicsPanel({ token, slug, notify }: { token: string; slug: 
     try {
       await uploadGameVideo(token, slug, slot, file, (f) => setProgress((p) => ({ ...p, [key]: f })));
       await load();
-      notify(`${spec.label}: ${PART_WITH_ARTICLE[slot.part]} (${CODEC_LABEL[slot.codec]}) subida.`, "ok");
+      notify(`Subido: ${spec.label} · ${PART_LABEL[slot.part].toLowerCase()} (${CODEC_LABEL[slot.codec]}).`, "ok");
     } catch (e) {
       notify(e instanceof Error ? e.message : "Error al subir el video");
     } finally {
