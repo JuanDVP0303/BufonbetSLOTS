@@ -71,6 +71,26 @@ y Safari de iPhone **real**. Si (A) mantiene la transparencia en los tres, se us
 Safari pierde el alfa en la textura WebGL, se usa (A) en Chrome y (B) en Safari, detrás de la
 misma interfaz `CinematicPlayer`.
 
+**Página de prueba (hecha):** `frontend/dev/video-alpha.html`, solo en desarrollo (no entra en
+el build). Mide un píxel de la esquina del video para dar un veredicto ✓/✗ en los paneles de
+Phaser; el panel del `<video>` del DOM se juzga a simple vista. El botón «Control» reproduce el
+mismo clip sin alfa y debe salir ✗: así se sabe que el detector funciona en ese aparato.
+
+- Clips: `frontend/dev/make_alpha_clip.sh` genera `alpha_test.webm` (VP9 con alfa),
+  `alpha_test_opaque.mp4` (control) y el máster `alpha_test_4444.mov` (ProRes 4444, no se
+  versiona). La versión HEVC con alfa solo se puede sacar en un Mac:
+  `avconvert --preset PresetHEVCHighestQualityWithAlpha --source alpha_test_4444.mov --output alpha_test_hevc.mov`.
+  La página tiene un selector de archivo para probarla (o la que entregue el diseñador).
+- En el teléfono: `cd frontend && npx vite --host 0.0.0.0` y abrir
+  `http://<IP del ordenador>:5174/dev/video-alpha.html` desde la misma Wi-Fi (en Fedora puede
+  hacer falta `sudo firewall-cmd --add-port=5174/tcp`, que dura hasta reiniciar).
+
+| Navegador | A · Phaser sobre canvas | B · Phaser, canvas transparente | C · `<video>` DOM |
+|---|---|---|---|
+| Chrome 150 escritorio (Linux), WebM VP9 | ✓ | ✓ | ✓ (a simple vista) |
+| Chrome de Android | pendiente | pendiente | pendiente |
+| Safari de iPhone, HEVC | pendiente (hace falta el `.mov` HEVC) | pendiente | pendiente |
+
 Elección de códec en el cliente:
 
 ```ts

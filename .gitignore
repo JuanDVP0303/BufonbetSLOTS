@@ -38,3 +38,6 @@ htmlcov/
 
 # Sesiones de Claude Code (incluye contexto de otros proyectos, no versionar)
 claude-context/
+
+# Máster ProRes del clip de prueba de F0 (18 MB; se regenera con frontend/dev/make_alpha_clip.sh)
+frontend/dev/clips/*.mov

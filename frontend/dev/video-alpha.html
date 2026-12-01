@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>F0 · Prueba de video con transparencia</title>
+    <style>
+      :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+      body { margin: 0; padding: 12px; background: #15121c; color: #eee; }
+      h1 { font-size: 17px; margin: 0 0 8px; }
+      p, li { font-size: 13px; line-height: 1.45; color: #bbb; margin: 4px 0; }
+      .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+      button, label.file { background: #3a2f55; color: #fff; border: 1px solid #6c5aa0; border-radius: 6px;
+        padding: 8px 12px; font-size: 14px; cursor: pointer; }
+      input[type=file] { display: none; }
+      /* Cuadros del CSS (gris claro/oscuro): lo que se ve a través del canvas transparente. */
+      .checker { background-color: #9a9a9a;
+        background-image: linear-gradient(45deg, #d8d8d8 25%, transparent 25%, transparent 75%, #d8d8d8 75%),
+                          linear-gradient(45deg, #d8d8d8 25%, transparent 25%, transparent 75%, #d8d8d8 75%);
+        background-size: 24px 24px; background-position: 0 0, 12px 12px; }
+      #stage { position: relative; width: 100%; max-width: 900px; aspect-ratio: 900 / 420; }
+      #stage canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; }
+      /* Panel C: <video> del DOM encima del canvas (opción B del plan). */
+      #domPanel { position: absolute; z-index: 2; left: 66.666%; top: 0; width: 33.333%; height: 100%; pointer-events: none; }
+      #domPanel video { position: absolute; left: 3.33%; top: 16.67%; width: 93.33%; height: 66.66%; object-fit: contain; }
+      #domPanel .counter { position: absolute; left: 0; right: 0; top: 40%; text-align: center;
+        font: 900 26px system-ui, sans-serif; color: #fff; text-shadow: 0 2px 0 #000, 0 0 8px #000; }
+      .labels { display: grid; grid-template-columns: repeat(3, 1fr); max-width: 900px; font-size: 12px; color: #ccc; }
+      .labels div { padding: 4px; }
+      #verdict { font: 13px ui-monospace, monospace; white-space: pre-wrap; background: #0c0a10;
+        border: 1px solid #333; border-radius: 6px; padding: 8px; max-width: 884px; }
+      .ok { color: #7ee787; } .bad { color: #ff7b72; } .warn { color: #e3b341; }
+    </style>
+  </head>
+  <body>
+    <h1>F0 · ¿Se conserva la transparencia del video?</h1>
+    <p>Debe verse el anillo naranja y los rayos <b>sin un cuadrado negro alrededor</b>, con los cuadros
+      visibles a través del halo central, y el contador blanco <b>encima</b> del video en los tres paneles.</p>
+    <div class="row">
+      <button id="play">▶ Reproducir clip de prueba (VP9 con alfa)</button>
+      <button id="control">Control: mismo clip SIN alfa (debe salir ✗)</button>
+      <label class="file">📂 Probar un archivo propio (.webm / .mov HEVC)
+        <input id="file" type="file" accept="video/*,.mov,.webm,.mp4" /></label>
+    </div>
+    <div class="labels">
+      <div>A · Phaser, sobre cuadros pintados en el canvas</div>
+      <div>B · Phaser, canvas transparente sobre cuadros del CSS (como el juego con fondo animado)</div>
+      <div>C · &lt;video&gt; del DOM encima del canvas</div>
+    </div>
+    <div id="stage" class="checker">
+      <div id="domPanel"><video id="domVideo" muted loop playsinline preload="auto"></video>
+        <div class="counter" id="domCounter"></div></div>
+    </div>
+    <pre id="verdict">Pulsa «Reproducir».</pre>
+    <script type="module" src="./videoAlpha.ts"></script>
+  </body>
+</html>
