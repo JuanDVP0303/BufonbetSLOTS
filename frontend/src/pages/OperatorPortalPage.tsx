@@ -238,8 +238,9 @@ export default function OperatorPortalPage() {
               <span className="muted">HMAC-SHA256</span>
             </div>
             <p className="muted">
-              Verifica con este secreto la cabecera <code>X-SlotForge-Signature</code> de las
-              llamadas a tu billetera. Es de solo lectura: si necesitas rotarlo, pídelo al proveedor.
+              Verifica con este secreto la cabecera <code>X-SlotForge-Signature</code>{" "}
+              (<code>t=&lt;unix&gt;,v1=&lt;HMAC de "t.body"&gt;</code>) de las llamadas a tu billetera,
+              y rechaza las de más de 5 minutos. Es de solo lectura: si necesitas rotarlo, pídelo al proveedor.
             </p>
             <div className="secret-reveal">
               <span className="secret-k">Secreto HMAC</span>

@@ -13,7 +13,9 @@ Contrato del operador (3 endpoints que EXPONE el operador y que NOSOTROS llamamo
     POST {wallet_base_url}/slotforge/wallet/debit/
     POST {wallet_base_url}/slotforge/wallet/credit/
     POST {wallet_base_url}/slotforge/wallet/rollback/
-    Header:  X-SlotForge-Signature: <hmac_sha256_hex(body, secret)>
+    Header:  X-SlotForge-Signature: t=<unix>,v1=<hmac_sha256_hex(secret, "<t>.<body>")>
+             (el operador rechaza firmas de más de SIGNATURE_TOLERANCE_SECONDS: anti-replay;
+             verify_signature es la verificación de referencia)
     Body:    {"player_id","amount","currency","idempotency_key","round_id"}
     Respuesta OK (200): {"balance": <int menor>, "external_reference": "<str>"}
     Saldo insuficiente: 402 (o {"error":"insufficient_funds"}) => se rechaza el tiro.
@@ -23,6 +25,7 @@ import hmac
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 
@@ -64,6 +67,37 @@ class DemoWalletClient(BaseWalletClient):
         return {"status": "CONFIRMED", "external_reference": f"demo-rollback-{idempotency_key}"}
 
 
+SIGNATURE_TOLERANCE_SECONDS = 300
+
+
+def _digest(secret: bytes, ts: int, body: bytes) -> str:
+    return hmac.new(secret, f"{ts}.".encode() + body, hashlib.sha256).hexdigest()
+
+
+def sign_body(secret: bytes, body: bytes, *, now=None) -> str:
+    """Valor de X-SlotForge-Signature: `t=<unix>,v1=<hmac hex de "<t>.<body>">`."""
+    ts = int(time.time() if now is None else now)
+    return f"t={ts},v1={_digest(secret, ts, body)}"
+
+
+def verify_signature(secret, header: str, body: bytes, *, now=None,
+                     tolerance=SIGNATURE_TOLERANCE_SECONDS) -> bool:
+    """Verificación de referencia para el operador (la misma lógica que deben implementar):
+    firma correcta en tiempo constante y marca de tiempo a menos de `tolerance` segundos."""
+    if isinstance(secret, str):
+        secret = secret.encode()
+    try:
+        parts = dict(item.split("=", 1) for item in (header or "").split(","))
+        ts = int(parts["t"])
+        given = parts["v1"]
+    except (KeyError, ValueError):
+        return False
+    current = time.time() if now is None else now
+    if abs(current - ts) > tolerance:
+        return False
+    return hmac.compare_digest(given, _digest(secret, ts, body))
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Una redirección de la billetera es un error, no se sigue: podría llevar a un host
     interno que la comprobación de la URL no vio."""
@@ -94,9 +128,10 @@ class HttpWalletClient(BaseWalletClient):
             "idempotency_key": idempotency_key,
             "round_id": reference,
         }
-        # Firma sobre el body EXACTO que se envía (bytes), sin espacios.
+        # Firma sobre "<marca de tiempo>.<body EXACTO>" (bytes, sin espacios): con la marca
+        # de tiempo dentro, una petición capturada no se puede reenviar más tarde.
         body = json.dumps(payload, separators=(",", ":")).encode()
-        signature = hmac.new(self.secret, body, hashlib.sha256).hexdigest()
+        signature = sign_body(self.secret, body)
         url = f"{self.base}/slotforge/wallet/{action}/"
         try:
             check_wallet_url(url)  # otra vez aquí: la URL pudo guardarse antes o el DNS cambiar

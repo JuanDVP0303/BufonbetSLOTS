@@ -423,9 +423,27 @@ POST {wallet_base_url}/slotforge/wallet/credit/     # acredita el premio
 POST {wallet_base_url}/slotforge/wallet/rollback/   # revierte un débito si algo falla
 ```
 
-- **Cabecera de firma:** `X-SlotForge-Signature: <hmac_sha256_hex(body, secret)>`
-  — HMAC-SHA256 en **hexadecimal** sobre el **body exacto** que enviamos (JSON
-  compacto, sin espacios), con el **secreto compartido**.
+- **Cabecera de firma:** `X-SlotForge-Signature: t=<unix>,v1=<firma>`
+  - `t`: segundos Unix del momento en que firmamos.
+  - `v1`: HMAC-SHA256 en **hexadecimal**, con el **secreto compartido**, sobre
+    `"<t>.<body exacto>"` (el body tal cual llega: JSON compacto, sin espacios).
+  - **Rechaza** (401) si la firma no cuadra **o si `t` se aleja más de 5 minutos** de tu
+    reloj: así una petición capturada no se puede reenviar más tarde.
+
+  ```python
+  import hashlib, hmac, time
+
+  def verify(secret: bytes, header: str, body: bytes, tolerance=300) -> bool:
+      try:
+          parts = dict(item.split("=", 1) for item in header.split(","))
+          ts, given = int(parts["t"]), parts["v1"]
+      except (KeyError, ValueError):
+          return False
+      if abs(time.time() - ts) > tolerance:
+          return False
+      expected = hmac.new(secret, f"{ts}.".encode() + body, hashlib.sha256).hexdigest()
+      return hmac.compare_digest(given, expected)
+  ```
 - **Body:**
 
   ```json
@@ -448,7 +466,8 @@ POST {wallet_base_url}/slotforge/wallet/rollback/   # revierte un débito si alg
   (timeout/reconexión), reconoce la clave y **no vuelvas a mover el saldo**; devuelve
   el mismo resultado.
 - **`amount`** siempre en unidades menores (§6), siempre ≥ 0.
-- **Firma:** valida SIEMPRE la firma; rechaza lo que no cuadre.
+- **Firma:** valida SIEMPRE la firma y su marca de tiempo; rechaza lo que no cuadre. Usa
+  un reloj sincronizado (NTP).
 - **Rollback:** si el `debit` falla de forma ambigua (timeout, 5xx, respuesta inválida) o
   algo falla de nuestro lado después de cobrar, llamamos `rollback` con la clave
   `<ronda>:rollback` y el mismo `amount` para devolver la apuesta. Si no conoces ese
