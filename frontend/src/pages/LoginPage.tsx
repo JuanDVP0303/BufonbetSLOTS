@@ -53,7 +53,8 @@ export default function LoginPage() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
-            minLength={6}
+            // Las cuentas antiguas pueden tener 6 caracteres; las nuevas, 8 o más (servidor).
+            minLength={mode === "login" ? 6 : 8}
             autoComplete={mode === "login" ? "current-password" : "new-password"}
           />
         </label>

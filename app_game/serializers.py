@@ -4,6 +4,7 @@ from rest_framework import serializers
 
 from app_wallet_integration.urlsafety import UnsafeWalletUrl, check_wallet_url
 from app_wallet_integration.wallet import looks_like_env_name, secret_env_prefix
+from common.passwords import strong_password
 
 
 class SpinRequestSerializer(serializers.Serializer):
@@ -223,11 +224,11 @@ class OperatorUserCreateSerializer(serializers.Serializer):
     """Cuenta de acceso (login) del back office de un operador."""
 
     email = serializers.EmailField()
-    password = serializers.CharField(min_length=6, max_length=128)
+    password = serializers.CharField(max_length=128, validators=[strong_password])
 
 
 class OperatorPasswordSerializer(serializers.Serializer):
-    password = serializers.CharField(min_length=6, max_length=128)
+    password = serializers.CharField(max_length=128, validators=[strong_password])
 
 
 class OperatorGameAssignSerializer(serializers.Serializer):

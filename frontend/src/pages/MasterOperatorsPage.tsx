@@ -734,7 +734,7 @@ function CredentialsModal({
   async function submit() {
     setErr(null);
     if (withEmail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { setErr("Email inválido."); return; }
-    if (password.length < 6) { setErr("La contraseña debe tener al menos 6 caracteres."); return; }
+    if (password.length < 8) { setErr("La contraseña debe tener al menos 8 caracteres."); return; }
     setBusy(true);
     try {
       await onSubmit(withEmail ? email : undefined, password);
@@ -754,7 +754,7 @@ function CredentialsModal({
       )}
       <label>
         <span>Contraseña</span>
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="mín. 6 caracteres" autoFocus={!withEmail} />
+        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="mín. 8 caracteres, no común" autoFocus={!withEmail} />
       </label>
       {err && <p className="modal-err">{err}</p>}
       <div className="modal-actions">

@@ -1,12 +1,14 @@
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
+from common.passwords import strong_password
+
 User = get_user_model()
 
 
 class RegisterSerializer(serializers.Serializer):
     email = serializers.EmailField()
-    password = serializers.CharField(min_length=6, write_only=True)
+    password = serializers.CharField(max_length=128, write_only=True, validators=[strong_password])
 
     def validate_email(self, value):
         value = value.lower()
