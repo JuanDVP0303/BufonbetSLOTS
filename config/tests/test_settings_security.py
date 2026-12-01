@@ -70,3 +70,24 @@ def test_production_accepts_explicit_hosts():
     proc = _import_with_hosts("motorprueba.gangabet.mx")
     assert proc.returncode == 0, proc.stderr
     assert "HOSTS=motorprueba.gangabet.mx" in proc.stdout
+
+
+def test_production_logs_errors_to_stderr():
+    """Con DEBUG=False, el LOGGING por defecto de Django solo escribe en consola si DEBUG y
+    manda los 500 por correo (no configurado): en producción los errores no quedaban en
+    ningún log. Se comprueba emitiendo un error con la configuración de producción."""
+    env = {k: v for k, v in os.environ.items() if k not in ("DJANGO_SETTINGS_MODULE",)}
+    env.update(DJANGO_SKIP_DOTENV="1", PYTHONDONTWRITEBYTECODE="1", DJANGO_SECRET_KEY=REAL_KEY,
+               DJANGO_ALLOWED_HOSTS="motorprueba.gangabet.mx",
+               DJANGO_SETTINGS_MODULE="config.settings.production")
+    code = (
+        "import django, logging; django.setup(); "
+        "logging.getLogger('django.request').error('ERROR-500-DE-PRUEBA'); "
+        "logging.getLogger('app_game.api').warning('AVISO-BILLETERA-DE-PRUEBA')"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code], cwd=BASE_DIR, env=env, capture_output=True, text=True, timeout=60
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "ERROR-500-DE-PRUEBA" in proc.stderr
+    assert "AVISO-BILLETERA-DE-PRUEBA" in proc.stderr

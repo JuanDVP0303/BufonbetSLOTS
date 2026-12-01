@@ -35,3 +35,18 @@ SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # El embebido en iframe se autoriza por operador mediante CSP frame-ancestors,
 # usando Operator.allowed_iframe_origins. No usar X-Frame-Options global.
+
+# Logs a stderr (supervisor los guarda). El LOGGING por defecto de Django solo escribe en
+# consola con DEBUG=True y manda los 500 por correo (sin configurar): sin esto, en
+# producción los errores y los avisos de seguridad no quedaban en ningún sitio.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"plain": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"}},
+    "handlers": {"stderr": {"class": "logging.StreamHandler", "formatter": "plain"}},
+    "root": {"handlers": ["stderr"], "level": "WARNING"},
+    "loggers": {
+        # Errores de petición (500) y avisos de seguridad (DisallowedHost, etc.).
+        "django": {"handlers": ["stderr"], "level": "WARNING", "propagate": False},
+    },
+}
