@@ -1387,3 +1387,89 @@ code {
 .brand-badge .brand-dot { width: 22px; height: 22px; border-radius: 7px;
   background: linear-gradient(135deg, #06d6a0, #118ab2); display: grid; place-items: center;
   font-size: 13px; color: #04160e; }
+
+/* ---- Cinemáticas (video) en la ficha del casino (CinematicsPanel.tsx) ---- */
+.cine-panel { margin-top: 18px; }
+.cine-panel-head { display: flex; align-items: center; gap: 12px; }
+.cine-panel-head h4 { margin: 0; }
+.cine-intro { font-size: 13px; margin: 8px 0 12px; }
+.cine-moment {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  margin-top: 10px;
+  background: var(--surface-2);
+}
+.cine-moment-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; font-size: 14px; }
+.cine-moment-head .muted { font-size: 12px; }
+.cine-state {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+.cine-state.complete { background: var(--accent-tint); color: var(--accent-ink); }
+.cine-state.partial { background: #fff4d6; color: var(--gold-ink); }
+.cine-warnings { margin: 8px 0 0; padding-left: 18px; font-size: 12px; color: var(--gold-ink); }
+.cine-row { margin-top: 10px; }
+.cine-row-label { font-size: 12px; font-weight: 700; color: var(--text-2); margin-bottom: 4px; }
+.cine-slots { display: grid; grid-template-columns: repeat(var(--cine-cols, 3), minmax(0, 1fr)); gap: 8px; }
+.cine-part { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+@media (max-width: 640px) {
+  .cine-slots { grid-template-columns: 1fr; }
+}
+.cine-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--surface);
+  border: 1px dashed var(--border-2);
+  border-radius: 10px;
+  padding: 8px;
+  font-size: 12px;
+}
+.cine-slot.has { border-style: solid; }
+.cine-slot-title small { display: block; color: var(--muted); }
+.cine-slot-title i { color: var(--muted); font-style: normal; }
+.cine-preview {
+  position: relative;
+  height: 96px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #1b2331;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* Cuadros para juzgar la transparencia del clip. */
+.cine-preview.checker {
+  background-color: #b9bfcc;
+  background-image: linear-gradient(45deg, #e8ebf2 25%, transparent 25%, transparent 75%, #e8ebf2 75%),
+    linear-gradient(45deg, #e8ebf2 25%, transparent 25%, transparent 75%, #e8ebf2 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 8px 8px;
+}
+.cine-preview video { width: 100%; height: 100%; object-fit: contain; }
+.cine-note {
+  margin: 0 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(27, 35, 49, 0.72);
+}
+.cine-progress { position: absolute; inset: auto 8px 8px; height: 18px; border-radius: 9px; background: rgba(0, 0, 0, 0.45); overflow: hidden; }
+.cine-progress div { height: 100%; background: var(--accent); transition: width 0.15s; }
+.cine-progress span { position: absolute; inset: 0; text-align: center; font-size: 11px; line-height: 18px; color: #fff; font-weight: 700; }
+.cine-meta { color: var(--muted); }
+.cine-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cine-actions label.btn { position: relative; cursor: pointer; }
+.cine-actions label.btn.disabled { opacity: 0.5; pointer-events: none; }
+.cine-actions input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+.cine-confirm { font-size: 12px; }
+.link.danger { color: var(--danger-ink); }

@@ -1,4 +1,4 @@
-import { apiFetch, apiUpload } from "./client";
+import { API_BASE, ApiError, apiFetch, apiUpload, extractError } from "./client";
 
 export interface PlayerRow {
   id: number;
@@ -254,4 +254,84 @@ export function uploadGameAsset(token: string, slug: string, field: string, file
     fd,
     token
   );
+}
+
+// --------------------------------------------------------------------------- //
+// Cinemáticas en video por casino (docs/PLAN_VIDEOS.md, F1/F2).                //
+// --------------------------------------------------------------------------- //
+export type VideoCodec = "webm" | "hevc" | "mp4";
+export type VideoPart = "intro" | "loop" | "outro";
+export type VideoOrientation = "any" | "landscape" | "portrait";
+
+export interface GameVideoRow {
+  id: string;
+  moment: string;
+  part: VideoPart;
+  codec: VideoCodec;
+  orientation: VideoOrientation;
+  url: string;
+  size_bytes: number;
+  width: number | null;
+  height: number | null;
+  duration_ms: number | null;
+  updated_at: string;
+}
+
+/** Reglas de un momento, tal como las devuelve el backend (VIDEO_MOMENT_RULES). */
+export interface VideoMomentSpec {
+  label: string;
+  parts: VideoPart[];
+  optional_parts: VideoPart[];
+  codecs: VideoCodec[];
+  orientations: VideoOrientation[];
+  transparent: boolean;
+  max_bytes: number;
+}
+
+export interface GameVideosResponse {
+  videos: GameVideoRow[];
+  moments: Record<string, VideoMomentSpec>;
+}
+
+export const listGameVideos = (token: string, slug: string) =>
+  apiFetch<GameVideosResponse>(`/master/games/${slug}/videos/`, { token });
+
+export const deleteGameVideo = (token: string, slug: string, id: string) =>
+  apiFetch<null>(`/master/games/${slug}/videos/${id}/`, { method: "DELETE", token });
+
+/** Sube (o sustituye) un video de cinemática informando del progreso (0–1). Con XHR
+ *  porque fetch no avisa del progreso de subida. */
+export function uploadGameVideo(
+  token: string,
+  slug: string,
+  slot: { moment: string; part: VideoPart; codec: VideoCodec; orientation: VideoOrientation },
+  file: File,
+  onProgress: (fraction: number) => void,
+): Promise<GameVideoRow> {
+  const fd = new FormData();
+  fd.append("moment", slot.moment);
+  fd.append("part", slot.part);
+  fd.append("codec", slot.codec);
+  fd.append("orientation", slot.orientation);
+  fd.append("file", file);
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_BASE}/api/v1/master/games/${slug}/videos/`);
+    xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(e.loaded / e.total);
+    };
+    xhr.onload = () => {
+      let data: unknown = null;
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        data = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data as GameVideoRow);
+      else reject(new ApiError(extractError(data, xhr.status), xhr.status));
+    };
+    xhr.onerror = () => reject(new ApiError("No se pudo conectar con el servidor.", 0, "network"));
+    xhr.send(fd);
+  });
 }

@@ -18,6 +18,7 @@ import {
   uploadGameAsset,
   uploadSymbolAsset,
 } from "../api/master";
+import { CinematicsPanel } from "../components/CinematicsPanel";
 import { MasterNav } from "../components/MasterNav";
 import { PaylineEditor } from "../components/PaylineEditor";
 
@@ -755,6 +756,8 @@ export default function MasterCasinosPage() {
                   </label>
                 ))}
               </div>
+
+              <CinematicsPanel token={token!} slug={g.slug} notify={notify} />
 
               <FreeRoundsPanel token={token!} slug={g.slug} currencies={currencies} notify={notify} />
             </section>

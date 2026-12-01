@@ -1,5 +1,6 @@
 // Cliente HTTP base. Antepone la base de la API y adjunta el JWT si se pasa.
-const BASE = import.meta.env.VITE_API_BASE ?? "";
+export const API_BASE: string = import.meta.env.VITE_API_BASE ?? "";
+const BASE = API_BASE;
 
 export class ApiError extends Error {
   status: number;
@@ -31,7 +32,7 @@ export const SPIN_TIMEOUT_MS = 30_000;
  *  - {"non_field_errors": ["..."], ...}    (validate())
  *  - {"campo": ["error1", "error2"], ...}  (errores por campo)
  */
-function extractError(data: unknown, status: number): string {
+export function extractError(data: unknown, status: number): string {
   // 413 lo devuelve nginx (no Django) como HTML, sin JSON legible: mensaje claro.
   if (status === 413) {
     return "El archivo es demasiado grande para el servidor. Súbelo más liviano " +
