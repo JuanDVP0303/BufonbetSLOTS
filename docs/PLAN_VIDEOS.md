@@ -102,6 +102,20 @@ const vp9 = v.canPlayType('video/webm; codecs="vp09.00.10.08"') !== "";
 
 ### F1. Backend: modelo, API, validación y tests
 
+> **Hecho (1 de diciembre de 2026).** `GameVideo` + `VIDEO_MOMENT_RULES` (`app_game/models.py`),
+> API en `MasterGameVideosView` / `MasterGameVideoDetailView` (`app_game/api.py`), validación en
+> `app_game/uploads.py` y `"videos"` en `build_theme`. Decisiones tomadas al hacerlo:
+> - **Sin ffmpeg en el servidor:** WebM (EBML) y MP4/MOV (cajas ISO BMFF) se leen a mano; de
+>   ahí salen códec, canal alfa (solo WebM), dimensiones y duración, que se guardan en el modelo.
+> - Límites: 4 MB celebraciones y anticipación, 10 MB pantallas completas, como mucho
+>   1920×1080 (o 1080×1920) y 30 s. Las celebraciones solo tienen orientación `any`.
+> - El bucle de `fs_intro` es la única parte opcional (`optional_parts` en el GET).
+> - `GameAssetView` y `SymbolAssetView` validan ahora por contenido (antes un `x.html` quedaba
+>   publicado en `/media/`). Los 282 archivos de `media/` local siguen pasando.
+> - nginx de motorprueba ya admite 30 MB (`client_max_body_size`): no hay que tocarlo.
+>
+> Lo que sigue es el diseño original.
+
 - Modelo nuevo en `app_game/models.py`:
 
   ```python
@@ -141,6 +155,10 @@ const vp9 = v.canPlayType('video/webm; codecs="vp09.00.10.08"') !== "";
 
 ### F2. Panel del master (`frontend/src/pages/MasterCasinosPage.tsx`)
 
+> **Hecho (1 de diciembre de 2026)** en `frontend/src/components/CinematicsPanel.tsx`.
+> Pendiente: la variante vertical del fondo base (`background_video`), que no es un
+> `GameVideo`; habría que añadir un campo o un momento `base_background`.
+
 - Nueva sección **"Cinemáticas (video)"** en la ficha del casino:
   - Una tarjeta por momento, con sus partes y códecs.
   - Vista previa en `<video muted loop playsinline>` sobre fondo de cuadros (para ver la
@@ -164,6 +182,10 @@ const vp9 = v.canPlayType('video/webm; codecs="vp09.00.10.08"') !== "";
 
 ### F4. Reproductor de cinemáticas y gran premio
 
+- **Contrato con el panel (F2):** un momento se reproduce en video solo si existen TODAS sus
+  partes no opcionales para el códec y la orientación que elige el navegador (con `any` como
+  comodín de orientación). Si falta una, se usa la cinemática por código. Es lo que anuncian los
+  avisos del panel ("falta la versión HEVC: en iPhone se usará la animación por código").
 - `CinematicPlayer` (`frontend/src/game/fx/cinematic.ts`):
   - `prepare(moment)` crea los elementos `<video muted playsinline preload="auto">` en
     segundo plano, después de que cargue el juego. Nunca en la carga inicial.
