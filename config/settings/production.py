@@ -13,6 +13,9 @@ if SECRET_KEY in ("", "unsafe-dev-key-CHANGE-ME"):  # noqa: F405
         "propia de este entorno (p. ej. python -c 'import secrets; print(secrets.token_urlsafe(64))')."
     )
 
+# El admin de Django no tiene límite de intentos en su login: apagado salvo que se pida.
+ADMIN_ENABLED = env.bool("DJANGO_ADMIN_ENABLED", default=False)  # noqa: F405
+
 # Seguridad de transporte
 SECURE_SSL_REDIRECT = True
 SESSION_COOKIE_SECURE = True

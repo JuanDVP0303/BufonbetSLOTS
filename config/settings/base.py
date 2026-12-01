@@ -198,6 +198,9 @@ def _validate_embed_base_url(value):
 
 
 _validate_embed_base_url(EMBED_BASE_URL)
+# Admin de Django (/admin/). Su login no tiene límite de intentos: en producción se apaga
+# salvo DJANGO_ADMIN_ENABLED=1 (ver production.py).
+ADMIN_ENABLED = env.bool("DJANGO_ADMIN_ENABLED", default=True)
 # Permite que la URL de la billetera seamless apunte a hosts internos (127.0.0.1, red
 # privada). SOLO para probar en local contra una billetera de mentira: abre la puerta a SSRF.
 WALLET_ALLOW_PRIVATE_HOSTS = env.bool("WALLET_ALLOW_PRIVATE_HOSTS", default=False)
