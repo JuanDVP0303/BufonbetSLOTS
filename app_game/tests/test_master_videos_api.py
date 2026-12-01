@@ -96,6 +96,9 @@ def test_upload_webm_with_alpha(master_client, fs_game, media_root):
     assert big["parts"] == ["intro", "loop", "outro"] and big["codecs"] == ["webm", "hevc"]
     assert big["transparent"] is True and big["max_bytes"] == 4 * 1024 * 1024
     assert listing["moments"]["fs_background"]["codecs"] == ["mp4"]
+    # Partes que pueden faltar sin que el panel avise (el bucle de la entrada a free spins).
+    assert big["optional_parts"] == []
+    assert listing["moments"]["fs_intro"]["optional_parts"] == ["loop"]
 
 
 def test_webm_without_alpha_rejected_for_transparent_moment(master_client, fs_game):

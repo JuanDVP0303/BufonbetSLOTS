@@ -908,6 +908,7 @@ def _video_moments():
         moment: {
             "label": VideoMoment(moment).label,
             "parts": list(rule.parts),
+            "optional_parts": list(rule.optional),
             "codecs": list(rule.codecs),
             "orientations": list(rule.orientations),
             "transparent": rule.transparent,

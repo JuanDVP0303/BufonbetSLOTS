@@ -725,6 +725,7 @@ class VideoMomentRule:
     transparent: bool  # con transparencia: WebM + HEVC; sin ella: MP4
     max_bytes: int
     orientations: tuple
+    optional: tuple = ()  # partes que pueden faltar sin perder la cinemática en video
 
     @property
     def codecs(self):
@@ -739,7 +740,7 @@ VIDEO_MOMENT_RULES = {
     VideoMoment.BIGWIN_MEGA: _CELEBRATION,
     VideoMoment.BIGWIN_SUPER: _CELEBRATION,
     VideoMoment.JACKPOT: _CELEBRATION,
-    VideoMoment.FS_INTRO: VideoMomentRule(("intro", "loop"), False, 10 * _MB, _FULLSCREEN),
+    VideoMoment.FS_INTRO: VideoMomentRule(("intro", "loop"), False, 10 * _MB, _FULLSCREEN, optional=("loop",)),
     VideoMoment.FS_BACKGROUND: VideoMomentRule(("loop",), False, 10 * _MB, _FULLSCREEN),
     VideoMoment.FS_OUTRO: VideoMomentRule(("intro", "loop"), False, 10 * _MB, _FULLSCREEN),
     VideoMoment.ANTICIPATION: VideoMomentRule(("loop",), True, 4 * _MB, ("any",)),
