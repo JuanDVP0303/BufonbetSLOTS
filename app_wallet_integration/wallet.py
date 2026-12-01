@@ -26,6 +26,7 @@ import urllib.error
 import urllib.request
 
 from .models import WalletMode
+from .urlsafety import UnsafeWalletUrl, check_wallet_url
 
 
 class WalletError(Exception):
@@ -60,6 +61,17 @@ class DemoWalletClient(BaseWalletClient):
         return {"status": "CONFIRMED", "external_reference": f"demo-rollback-{idempotency_key}"}
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Una redirección de la billetera es un error, no se sigue: podría llevar a un host
+    interno que la comprobación de la URL no vio."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 class HttpWalletClient(BaseWalletClient):
     """
     Billetera REAL del operador (seamless). Llama a los endpoints del operador con
@@ -83,12 +95,16 @@ class HttpWalletClient(BaseWalletClient):
         body = json.dumps(payload, separators=(",", ":")).encode()
         signature = hmac.new(self.secret, body, hashlib.sha256).hexdigest()
         url = f"{self.base}/slotforge/wallet/{action}/"
+        try:
+            check_wallet_url(url)  # otra vez aquí: la URL pudo guardarse antes o el DNS cambiar
+        except UnsafeWalletUrl as exc:
+            raise WalletError(str(exc)) from None
         req = urllib.request.Request(
             url, data=body, method="POST",
             headers={"Content-Type": "application/json", "X-SlotForge-Signature": signature},
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with _OPENER.open(req, timeout=self.timeout) as resp:
                 return json.loads(resp.read().decode() or "{}")
         except urllib.error.HTTPError as exc:
             detail = ""

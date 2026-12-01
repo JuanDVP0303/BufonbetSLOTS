@@ -198,6 +198,9 @@ def _validate_embed_base_url(value):
 
 
 _validate_embed_base_url(EMBED_BASE_URL)
+# Permite que la URL de la billetera seamless apunte a hosts internos (127.0.0.1, red
+# privada). SOLO para probar en local contra una billetera de mentira: abre la puerta a SSRF.
+WALLET_ALLOW_PRIVATE_HOSTS = env.bool("WALLET_ALLOW_PRIVATE_HOSTS", default=False)
 # Saldo inicial DEMO (unidades mayores) que se da al jugador del iframe en fun-money.
 DEMO_START_BALANCE_UNITS = env.int("DEMO_START_BALANCE_UNITS", default=10_000)
 

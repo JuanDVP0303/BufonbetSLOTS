@@ -2,6 +2,8 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
+from app_wallet_integration.urlsafety import UnsafeWalletUrl, check_wallet_url
+
 
 class SpinRequestSerializer(serializers.Serializer):
     game_session = serializers.UUIDField()
@@ -253,6 +255,16 @@ class WalletConfigSerializer(serializers.Serializer):
 
     wallet_mode = serializers.ChoiceField(choices=["DEMO", "SEAMLESS"])
     wallet_base_url = serializers.URLField(required=False, allow_blank=True, default="")
+
+    def validate_wallet_base_url(self, value):
+        # El servidor hará POST a esta URL: nada de hosts internos (SSRF).
+        value = (value or "").strip()
+        if value:
+            try:
+                check_wallet_url(value)
+            except UnsafeWalletUrl as exc:
+                raise serializers.ValidationError(str(exc)) from None
+        return value
 
     def validate(self, data):
         if data["wallet_mode"] == "SEAMLESS" and not (data.get("wallet_base_url") or "").strip():
