@@ -1577,46 +1577,91 @@ export class SlotScene extends Phaser.Scene {
     // PEGADOS a la pastilla (leve solape, no un hueco de aire): igual que en
     // la referencia, donde los círculos −/+ son parte del mismo gráfico que
     // el visor central.
-    const betPillW = W * 0.4;
-    const betGap = -btnR * 0.22;
-    const minusX = W / 2 - betPillW / 2 - betGap - btnR;
-    const plusX = W / 2 + betPillW / 2 + betGap + btnR;
-    // −/+ : imagen del tema (bet_minus/bet_plus) si existe, igual que en
-    // escritorio; si no, el disco+glifo genéricos de siempre.
     const hasBetMinusImg = this.textures.exists(TEX.betMinus);
     const hasBetPlusImg = this.textures.exists(TEX.betPlus);
+    const hasBetBannerImg = this.textures.exists(TEX.betBanner);
+    let minusX: number, plusX: number;
     // Visuales de −/+ (para atenuarlos mientras la apuesta está bloqueada, ver applyBetLock).
     this.mobileBetControls = [];
-    if (hasBetMinusImg) {
-      const img = this.add.image(minusX, betY, TEX.betMinus).setDepth(9);
-      this.fitImage(img, btnR * 2.1, btnR * 2.1);
-      this.add.zone(minusX, betY, btnR * 2.1, btnR * 2.1).setInteractive({ useHandCursor: true }).setDepth(10)
-        .on("pointerdown", () => { this.mobilePressFeedback(minusX, betY, btnR, [img]); this.changeBet(-1); });
-      this.mobileBetControls.push(img);
+
+    if (hasBetMinusImg && hasBetPlusImg && hasBetBannerImg) {
+      // El tema subió los 3 PNG (minus/banner/plus) como una sola tira: los
+      // tres comparten el mismo alto nativo y cada recorte ya trae, baqueado
+      // en el borde, el "mordisco" de la candy vecina — pensados para
+      // pegarse uno junto al otro a UNA ESCALA UNIFORME, no para forzarse
+      // cada uno a una caja genérica. Antes −/+ pasaban por fitImage() hacia
+      // un cuadrado de btnR*2.1: como el alto nativo (156px) es mayor que el
+      // ancho de esos botones (111-113px), fitImage los encogía ~25% para
+      // no pasarse del cuadrado — quedaban chicos y separados de la
+      // pastilla. Y la pastilla se estiraba (stretchImage) a un ancho fijo
+      // (W*0.4) que no respeta su proporción real, deformándola/angostándola.
+      // Acá se escala todo por el mismo factor (alto real de la fila /
+      // alto nativo del banner) y se ubican borde con borde.
+      const minusTex = this.textures.get(TEX.betMinus).getSourceImage();
+      const plusTex = this.textures.get(TEX.betPlus).getSourceImage();
+      const bannerTex = this.textures.get(TEX.betBanner).getSourceImage();
+      const scale = betRowH / bannerTex.height;
+      const minusW = minusTex.width * scale;
+      const plusW = plusTex.width * scale;
+      const pillW = bannerTex.width * scale;
+
+      const totalW = minusW + pillW + plusW;
+      const leftEdge = W / 2 - totalW / 2;
+      minusX = leftEdge + minusW / 2;
+      const pillX = leftEdge + minusW + pillW / 2;
+      plusX = leftEdge + minusW + pillW + plusW / 2;
+
+      const minusImg = this.add.image(minusX, betY, TEX.betMinus).setDepth(9).setScale(scale);
+      this.add.zone(minusX, betY, minusW, betRowH).setInteractive({ useHandCursor: true }).setDepth(10)
+        .on("pointerdown", () => { this.mobilePressFeedback(minusX, betY, minusW / 2, [minusImg]); this.changeBet(-1); });
+      const plusImg = this.add.image(plusX, betY, TEX.betPlus).setDepth(9).setScale(scale);
+      this.add.zone(plusX, betY, plusW, betRowH).setInteractive({ useHandCursor: true }).setDepth(10)
+        .on("pointerdown", () => { this.mobilePressFeedback(plusX, betY, plusW / 2, [plusImg]); this.changeBet(1); });
+      this.mobileBetControls.push(minusImg, plusImg);
+
+      const betMain = this.mobileInfoPill(pillX, betY, pillW, betRowH, "APUESTA", this.money(this.bet), ["#ffc93f", "#a85d00"], TEX.betBanner);
+      this.betValue = betMain.valueText;
+      this.betPill = betMain;
+      this.debugRegisterBox("BET-", minusX, betY, minusW, betRowH);
+      this.debugRegisterBox("BET+", plusX, betY, plusW, betRowH);
+      this.debugRegisterBox("APUESTA", pillX, betY, pillW, betRowH);
     } else {
-      const chip = this.mobileRoundChip(minusX, betY, btnR, 0x0b0f1a, 0.45, 0xffffff, 0.7);
-      const { txt } = this.mobileGlyphButton(minusX, betY, btnR, "−", () => this.changeBet(-1));
-      this.mobileBetControls.push(chip, txt);
+      // Sin el set completo de assets: pastilla genérica (gradiente) con
+      // −/+ circulares, pegados con leve solape — comportamiento previo,
+      // intacto.
+      const betPillW = W * 0.4;
+      const betGap = -btnR * 0.22;
+      minusX = W / 2 - betPillW / 2 - betGap - btnR;
+      plusX = W / 2 + betPillW / 2 + betGap + btnR;
+      if (hasBetMinusImg) {
+        const img = this.add.image(minusX, betY, TEX.betMinus).setDepth(9);
+        this.fitImage(img, btnR * 2.1, btnR * 2.1);
+        this.add.zone(minusX, betY, btnR * 2.1, btnR * 2.1).setInteractive({ useHandCursor: true }).setDepth(10)
+          .on("pointerdown", () => { this.mobilePressFeedback(minusX, betY, btnR, [img]); this.changeBet(-1); });
+        this.mobileBetControls.push(img);
+      } else {
+        const chip = this.mobileRoundChip(minusX, betY, btnR, 0x0b0f1a, 0.45, 0xffffff, 0.7);
+        const { txt } = this.mobileGlyphButton(minusX, betY, btnR, "−", () => this.changeBet(-1));
+        this.mobileBetControls.push(chip, txt);
+      }
+      if (hasBetPlusImg) {
+        const img = this.add.image(plusX, betY, TEX.betPlus).setDepth(9);
+        this.fitImage(img, btnR * 2.1, btnR * 2.1);
+        this.add.zone(plusX, betY, btnR * 2.1, btnR * 2.1).setInteractive({ useHandCursor: true }).setDepth(10)
+          .on("pointerdown", () => { this.mobilePressFeedback(plusX, betY, btnR, [img]); this.changeBet(1); });
+        this.mobileBetControls.push(img);
+      } else {
+        const chip = this.mobileRoundChip(plusX, betY, btnR, 0x0b0f1a, 0.45, 0xffffff, 0.7);
+        const { txt } = this.mobileGlyphButton(plusX, betY, btnR, "+", () => this.changeBet(1));
+        this.mobileBetControls.push(chip, txt);
+      }
+      const betMain = this.mobileInfoPill(W / 2, betY, betPillW, betRowH, "APUESTA", this.money(this.bet), ["#ffc93f", "#a85d00"], hasBetBannerImg ? TEX.betBanner : undefined);
+      this.betValue = betMain.valueText;
+      this.betPill = betMain;
+      this.debugRegisterBox("BET-", minusX, betY, btnR * 2, btnR * 2);
+      this.debugRegisterBox("BET+", plusX, betY, btnR * 2, btnR * 2);
+      this.debugRegisterBox("APUESTA", W / 2, betY, betPillW, betRowH);
     }
-    if (hasBetPlusImg) {
-      const img = this.add.image(plusX, betY, TEX.betPlus).setDepth(9);
-      this.fitImage(img, btnR * 2.1, btnR * 2.1);
-      this.add.zone(plusX, betY, btnR * 2.1, btnR * 2.1).setInteractive({ useHandCursor: true }).setDepth(10)
-        .on("pointerdown", () => { this.mobilePressFeedback(plusX, betY, btnR, [img]); this.changeBet(1); });
-      this.mobileBetControls.push(img);
-    } else {
-      const chip = this.mobileRoundChip(plusX, betY, btnR, 0x0b0f1a, 0.45, 0xffffff, 0.7);
-      const { txt } = this.mobileGlyphButton(plusX, betY, btnR, "+", () => this.changeBet(1));
-      this.mobileBetControls.push(chip, txt);
-    }
-    // Mismo alto que los botones −/+ (antes 90%, se veía más bajo que ellos).
-    const betPillH = betRowH;
-    const betMain = this.mobileInfoPill(W / 2, betY, betPillW, betPillH, "APUESTA", this.money(this.bet), ["#ffc93f", "#a85d00"], TEX.betBanner);
-    this.betValue = betMain.valueText;
-    this.betPill = betMain;
-    this.debugRegisterBox("BET-", minusX, betY, btnR * 2, btnR * 2);
-    this.debugRegisterBox("BET+", plusX, betY, btnR * 2, btnR * 2);
-    this.debugRegisterBox("APUESTA", W / 2, betY, betPillW, betPillH);
 
     // ---- Fila C: estadísticas — GANANCIA / CRÉDITO -------------------------
     // Sin el eco de APUESTA: ya se ve en la pastilla de la Fila B, justo
