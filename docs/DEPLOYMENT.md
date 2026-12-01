@@ -102,47 +102,54 @@ DRF_NUM_PROXIES=1
 # URL pública del iframe del juego (dominio del frontend + /embed):
 EMBED_BASE_URL=https://juegos.tudominio.com/embed
 
-# Orígenes de los OPERADORES autorizados a llamar la API desde el navegador (CORS).
-# Es el dominio del casino del operador que incrusta el iframe:
-DJANGO_CORS_ALLOWED_ORIGINS=https://casino-del-operador.com
+# Orígenes autorizados a llamar la API DESDE EL NAVEGADOR de otro dominio (CORS). El
+# iframe del juego llama a la API desde su propio dominio y el operador la llama de
+# servidor a servidor: normalmente se deja VACÍO.
+DJANGO_CORS_ALLOWED_ORIGINS=
+
+# Admin de Django: apagado en producción (su login no tiene límite de intentos).
+# DJANGO_ADMIN_ENABLED=1
+# Secretos HMAC de operadores en variables de entorno: solo se leen las que llevan este
+# prefijo (el panel enseña el valor resuelto). Por defecto SLOTFORGE_.
+# WALLET_SECRET_ENV_PREFIX=SLOTFORGE_
+# SOLO en local: deja que la URL de la billetera apunte a 127.0.0.1 / red privada.
+# WALLET_ALLOW_PRIVATE_HOSTS=1
 ```
 
 - `DJANGO_DEBUG` **debe** ir en `false`.
 - Genera un `SECRET_KEY` nuevo: `python -c "import secrets; print(secrets.token_urlsafe(64))"`.
-- Cada operador nuevo que incruste el iframe → añade su dominio a `DJANGO_CORS_ALLOWED_ORIGINS`.
+- `config.settings.production` tampoco arranca sin `DJANGO_ALLOWED_HOSTS` o con `*`.
+- Cada operador nuevo que incruste el iframe → añade su dominio a `frame-ancestors` de la
+  ruta `/embed` en nginx (§6), no a CORS.
 - `python manage.py check --deploy` avisa (`common.W001`) si la caché es de memoria local.
 - Si Redis cae, los límites de frecuencia dejan pasar las peticiones y lo registran en el log
   (no se bloquea el juego); los giros siguen protegidos por los bloqueos de la base de datos.
 
 ## 6. Nginx (reverse proxy + estáticos + iframe)
 
-```nginx
-# Backend API
-server {
-    server_name api.tudominio.com;
-    client_max_body_size 25M;              # subida de assets de casinos
+La configuración en uso está en `deploy/nginx/`:
+- `motorprueba.gangabet.mx.conf` → `/etc/nginx/sites-available/` (enlazado en `sites-enabled/`).
+- `bufonbet-security-headers.conf` → `/etc/nginx/snippets/` (HSTS, nosniff,
+  Permissions-Policy, COOP). Se incluye en cada `location` que sirve archivos: en nginx, un
+  `add_header` dentro de una `location` anula los heredados.
 
-    location /api/ { proxy_pass http://127.0.0.1:8010; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header X-Forwarded-For $remote_addr; }
-    location /media/ { alias /home/deploy/bufonbet/media/; }
-    location /static/ { alias /home/deploy/bufonbet/staticfiles/; }
-}
+Reglas:
+- **Solo `/embed` se puede enmarcar**, y solo desde los casinos autorizados
+  (`frame-ancestors 'self' https://dev.gangabet.mx https://gangabet.mx https://*.gangabet.mx`).
+  Un operador nuevo → añadir su dominio ahí. Además `Referrer-Policy: no-referrer`, porque
+  el token de sesión va en la URL (`?t=`).
+- **El resto del SPA** (login, paneles del master y de operadores) no se puede enmarcar:
+  `frame-ancestors 'none'` y `X-Frame-Options: DENY` (clickjacking).
+- **CSP completa** en el SPA: solo código, estilos, imágenes y conexiones del propio dominio,
+  más Google Fonts (`style-src` y `font-src`). Phaser necesita `blob:` y `data:` en
+  `img-src`/`media-src`. Si se añade un recurso externo, hay que añadirlo a la política.
+- **`/media/`** con `nosniff` y `Content-Security-Policy: default-src 'none'; sandbox`: un
+  archivo subido nunca se ejecuta como página.
+- `/admin/` no se enruta (y Django lo tiene apagado en producción).
+- `/api/` no lleva el snippet: esas cabeceras las pone Django.
+- `server_tokens off`; nada en HTTP plano salvo la redirección a HTTPS de certbot.
 
-# Frontend (lo incrusta el operador en un iframe)
-server {
-    server_name juegos.tudominio.com;
-    root /home/deploy/bufonbet/frontend/dist;
-    index index.html;
-    location / { try_files $uri $uri/ /index.html; }   # SPA
-
-    # CLAVE para el iframe: NO enviar X-Frame-Options DENY; permitir que el operador
-    # nos incruste. Restringe a los dominios de tus operadores:
-    add_header Content-Security-Policy "frame-ancestors 'self' https://casino-del-operador.com";
-}
-```
-
-> **Trampa del iframe**: si el frontend responde `X-Frame-Options: DENY/SAMEORIGIN`, el
-> juego NO cargará dentro del casino del operador. Usa `frame-ancestors` (CSP) con los
-> dominios de tus operadores y NO pongas `X-Frame-Options`. Añade certbot/TLS a ambos server.
+Después de editar: `nginx -t && systemctl reload nginx`.
 
 ## 7. Almacenamiento de `media/` (assets subidos)
 
@@ -202,7 +209,13 @@ al versionado no tienen foto y no se pueden reproducir.
 - [ ] `.env` **fuera de git** (ya ignorado) y con permisos `600`.
 - [ ] HTTPS en frontend y backend (certbot).
 - [ ] `DJANGO_ALLOWED_HOSTS` con tus dominios reales.
-- [ ] `DJANGO_CORS_ALLOWED_ORIGINS` solo con dominios de operadores reales.
+- [ ] `DJANGO_CORS_ALLOWED_ORIGINS` vacío salvo que un dominio ajeno llame a la API desde
+      el navegador.
+- [ ] Gunicorn con `DJANGO_SETTINGS_MODULE=config.settings.production` (supervisor).
+- [ ] nginx según `deploy/nginx/` (CSP, `frame-ancestors` solo en `/embed`, `/media/` en
+      sandbox) y sin sitios en HTTP plano que lleguen a la app.
+- [ ] URL de billetera de cada operador: host público (el servidor lo exige) y secreto HMAC
+      en una variable `SLOTFORGE_*` del `.env` o literal.
 - [ ] Backups automáticos de PostgreSQL (la auditoría de giros es inmutable y encadenada
       por hash: no la toques; respáldala).
 - [ ] La tabla `audit_spin_log` es append-only: un trigger de PostgreSQL (migración
